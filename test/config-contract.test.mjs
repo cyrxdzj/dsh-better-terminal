@@ -112,7 +112,7 @@ assert.equal(Config['~standard'].version, 1)
 const empty = resolveConfig({ Config }, {})
 assert.ok(isVolatile(empty), 'resolved config must be a volatile reference')
 const emptyValue = empty.get()
-assert.deepEqual(emptyValue, { profiles: [], defaultProfileId: '', includeDiscovered: true })
+assert.deepEqual(emptyValue, { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell' })
 
 // 3. A populated candidate keeps every field, and unknown fields are dropped.
 const raw = {
@@ -124,6 +124,7 @@ const raw = {
   defaultProfileId: 'pwsh7',
   includeDiscovered: false,
   unknown: 'dropped',
+  palette: 'dracula',
 }
 const resolved = resolveConfig({ Config }, raw)
 assert.deepEqual(resolved.get(), {
@@ -134,7 +135,13 @@ assert.deepEqual(resolved.get(), {
   ],
   defaultProfileId: 'pwsh7',
   includeDiscovered: false,
+  palette: 'dracula',
 })
+
+// 3b. An unknown palette name falls back to the default instead of failing.
+assert.equal(resolveConfig({ Config }, { palette: 'nope' }).get().palette, 'campbell')
+assert.equal(resolveConfig({ Config }, { palette: 'none' }).get().palette, 'none')
+assert.equal(resolveConfig({ Config }, { palette: 'solarized-dark' }).get().palette, 'solarized-dark')
 
 // 4. The settings projection sees one editable form and projects our value.
 const form = volatileForm(Config)

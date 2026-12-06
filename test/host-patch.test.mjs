@@ -8,6 +8,52 @@ import { apply, Config } from '../index.js'
 const log = []
 const effects = []
 
+/** Wait for the microtask queue and one macrotask, so a feed has consumed what was queued. */
+const settle = () => new Promise((resolve) => { setTimeout(resolve, 20) })
+
+/** The shipped BrowserTerminal shape: one ordered frame queue per attachment. */
+class FakeTerminal {
+  constructor(id) {
+    this.id = id
+    this.sequence = 4
+    this.followers = new Set()
+    this.revisions = 0
+  }
+
+  broadcast(frame) {
+    for (const follower of this.followers) follower.push(frame)
+  }
+
+  advance() { this.revisions += 1 }
+
+  async *attach() {
+    const queue = []
+    let wake
+    const follower = {
+      push: (frame) => {
+        queue.push(frame)
+        const resume = wake
+        wake = undefined
+        resume?.()
+      },
+    }
+    this.followers.add(follower)
+    try {
+      yield { type: 'snapshot', sequence: this.sequence, screen: '', info: { id: this.id }, writable: true }
+      for (;;) {
+        const next = queue.shift()
+        if (next !== undefined) {
+          yield next
+          continue
+        }
+        await new Promise((resolve) => { wake = resolve })
+      }
+    } finally {
+      this.followers.delete(follower)
+    }
+  }
+}
+
 function makeContext(controller) {
   return {
     logger: {
@@ -39,6 +85,22 @@ class FakeController {
     this.config = { shell: undefined, shellCandidates: [] }
     this.typertRemote = { service: this, serviceKey: 'terminalController', namespace: 'terminal' }
     this.calls = []
+    this.owners = new Map()
+  }
+
+  /** Mirror the shipped lookup the attach path goes through. */
+  terminal(agent, id) {
+    let owner = this.owners.get(agent.id)
+    if (owner === undefined) {
+      owner = { terminals: new Map() }
+      this.owners.set(agent.id, owner)
+    }
+    let terminal = owner.terminals.get(id)
+    if (terminal === undefined) {
+      terminal = new FakeTerminal(id)
+      owner.terminals.set(id, terminal)
+    }
+    return terminal
   }
 
   async shells(agent, signal) {
@@ -161,13 +223,46 @@ const restored = await controller.shells(agent, signal)
 assert.equal(restored.length, 3)
 assert.equal(restored[0].name, 'powershell.exe')
 
-// 10. Unloading the plugin restores the original methods.
+// 10. Attaching a screen paints the configured palette once, as terminal output.
+const paletteTerminal = controller.terminal(agent, 'term-palette')
+const painted = []
+void (async () => {
+  for await (const frame of paletteTerminal.attach([], {}, signal)) painted.push(frame)
+})()
+await settle()
+assert.equal(painted.length, 2)
+assert.equal(painted[0].type, 'snapshot')
+assert.equal(painted[1].type, 'output')
+assert.equal(painted[1].sequence, painted[0].sequence + 1)
+assert.equal(painted[1].data.split('\u0007').filter(Boolean).length, 16)
+assert.ok(painted[1].data.startsWith('\u001b]4;0;#0C0C0C\u0007'), 'the first entry must be Campbell black')
+assert.ok(painted[1].data.includes('\u001b]4;4;#0037DA\u0007'), 'ANSI blue must be Campbell blue')
+
+// 11. A saved palette repaints an open screen without reopening the terminal.
+save(config, { profiles: [], palette: 'dracula' })
+await new Promise((resolve) => { setTimeout(resolve, 1300) })
+assert.equal(painted.length, 3)
+assert.equal(painted[2].type, 'output')
+assert.equal(painted[2].sequence, painted[1].sequence + 1)
+assert.ok(painted[2].data.includes('\u001b]4;4;#BD93F9\u0007'), 'ANSI blue must follow the saved palette')
+
+// 12. The "none" palette leaves the built-in colours alone.
+save(config, { profiles: [], palette: 'none' })
+const plainTerminal = controller.terminal(agent, 'term-none')
+const plain = []
+void (async () => {
+  for await (const frame of plainTerminal.attach([], {}, signal)) plain.push(frame)
+})()
+await settle()
+assert.equal(plain.length, 1, 'no palette frame may be sent when the palette is inherited')
+
+// 13. Unloading the plugin restores the original methods.
 for (const effect of effects) effect.dispose()
 const afterDispose = await controller.shells(agent, signal)
 assert.equal(afterDispose.length, 3)
 assert.equal(afterDispose[0].path, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
 
-// 11. Duplicate and hostile identities stay distinct instead of colliding.
+// 14. Duplicate and hostile identities stay distinct instead of colliding.
 save(config, {
   profiles: [
     { id: 'same', name: 'First', command: 'a.exe' },

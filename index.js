@@ -13,6 +13,11 @@
  *   and the remembered-shell default read.
  * - `userLaunch()` launches a configured profile with its own command,
  *   arguments and environment instead of the derived defaults.
+ * - the attach path of each terminal receives the configured ANSI palette as
+ *   OSC 4 output. That is the only channel a plugin has into the shipped
+ *   screen: the xterm instance belongs to another package and the application
+ *   theme never sets the sixteen ANSI colors, so a prompt otherwise renders in
+ *   xterm's built-in Tango palette.
  *
  * Both extensions are prototype methods that the Typert Gateway resolves by
  * name on every call, so the browser half keeps working against the untouched
@@ -40,6 +45,43 @@ const ORIGINAL = Symbol.for('dsh-better-terminal/controller-original')
 /** Write channel of the harness's shared volatile-reference protocol. */
 const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 
+/** Marker stored on the terminal implementation prototype, so it is wrapped once. */
+const ATTACH_PATCH = Symbol.for('dsh-better-terminal/attach-patch')
+
+/**
+ * ANSI palettes offered for the terminal screen. xterm.js renders the sixteen
+ * ANSI colors from its built-in Tango palette unless something overrides them,
+ * and the shipped terminal only sets foreground, background, cursor and
+ * selection, so a prompt looks markedly darker here than in Windows Terminal.
+ * A program can replace those sixteen entries with OSC 4, which the terminal
+ * screen observes (and re-applies after a theme change), so the palette travels
+ * as ordinary terminal output instead of a renderer option this plugin cannot
+ * reach. `none` leaves the built-in palette alone.
+ */
+const PALETTES = {
+  none: null,
+  campbell: [
+    '#0C0C0C', '#C50F1F', '#13A10E', '#C19C00', '#0037DA', '#881798', '#3A96DD', '#CCCCCC',
+    '#767676', '#E74856', '#16C60C', '#F9F1A5', '#3B78FF', '#B4009E', '#61D6D6', '#F2F2F2',
+  ],
+  'campbell-powershell': [
+    '#012456', '#C50F1F', '#13A10E', '#C19C00', '#0037DA', '#881798', '#3A96DD', '#CCCCCC',
+    '#767676', '#E74856', '#16C60C', '#F9F1A5', '#3B78FF', '#B4009E', '#61D6D6', '#F2F2F2',
+  ],
+  'one-half-dark': [
+    '#282C34', '#E06C75', '#98C379', '#E5C07B', '#61AFEF', '#C678DD', '#56B6C2', '#DCDFE4',
+    '#5A6374', '#E06C75', '#98C379', '#E5C07B', '#61AFEF', '#C678DD', '#56B6C2', '#DCDFE4',
+  ],
+  'solarized-dark': [
+    '#073642', '#DC322F', '#859900', '#B58900', '#268BD2', '#D33682', '#2AA198', '#EEE8D5',
+    '#002B36', '#CB4B16', '#586E75', '#657B83', '#839496', '#6C71C4', '#93A1A1', '#FDF6E3',
+  ],
+  dracula: [
+    '#21222C', '#FF5555', '#50FA7B', '#F1FA8C', '#BD93F9', '#FF79C6', '#8BE9FD', '#F8F8F2',
+    '#6272A4', '#FF6E6E', '#69FF94', '#FFFFA5', '#D6ACFF', '#FF92DF', '#A4FFFF', '#FFFFFF',
+  ],
+}
+
 /**
  * Serialized schemastery envelope of the configuration shape. The settings
  * projection and the browser both rehydrate a schema from it, so it must stay
@@ -47,6 +89,7 @@ const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
  * returns.
  */
 const CONFIG_JSON = {
+  // The root of the envelope is `refs[uid]`, so `uid` stays the root's own id.
   uid: 23,
   refs: {
     1: { type: 'string', meta: { default: '' } },
@@ -62,7 +105,8 @@ const CONFIG_JSON = {
     17: { type: 'array', meta: { default: [] }, inner: 15 },
     19: { type: 'string', meta: { default: '' } },
     21: { type: 'boolean', meta: { default: true } },
-    23: { type: 'object', meta: { default: {}, volatile: true }, dict: { profiles: 17, defaultProfileId: 19, includeDiscovered: 21 } },
+    24: { type: 'string', meta: { default: 'campbell' } },
+    23: { type: 'object', meta: { default: {}, volatile: true }, dict: { profiles: 17, defaultProfileId: 19, includeDiscovered: 21, palette: 24 } },
   },
 }
 
@@ -148,9 +192,19 @@ function parseProfiles(list) {
 }
 
 /**
+ * Resolve one palette name, keeping an unknown name on the built-in default.
+ * @param value - candidate palette name.
+ * @returns a key of {@link PALETTES}.
+ */
+function paletteId(value) {
+  const id = text(value)
+  return Object.prototype.hasOwnProperty.call(PALETTES, id) ? id : 'campbell'
+}
+
+/**
  * Normalize one configuration candidate, as the schema contract requires.
  * @param raw - raw configuration.
- * @returns profiles, default identity and the discovered-shell flag.
+ * @returns profiles, default identity, the discovered-shell flag and the palette.
  */
 function normalizeConfig(raw) {
   const source = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
@@ -158,6 +212,7 @@ function normalizeConfig(raw) {
     profiles: parseProfiles(source.profiles),
     defaultProfileId: text(source.defaultProfileId),
     includeDiscovered: source.includeDiscovered !== false,
+    palette: paletteId(source.palette),
   }
 }
 
@@ -288,6 +343,118 @@ function profileOrder(profiles) {
 }
 
 /**
+ * Build the OSC 4 sequence that replaces the sixteen ANSI palette entries.
+ * @param colors - sixteen `#rrggbb` strings in ANSI order.
+ * @returns the concatenated escape sequences.
+ */
+function oscPalette(colors) {
+  let sequence = ''
+  for (let index = 0; index < colors.length; index += 1) {
+    sequence += `\u001b]4;${index};${colors[index]}\u0007`
+  }
+  return sequence
+}
+
+/**
+ * Publish the configured palette to every attachment of one terminal, as if the
+ * running program had printed it. The terminal screen reads the entries from
+ * its own output, and the shipped theme observer keeps them when it re-applies
+ * the application colors later. The frame counter is advanced here so the
+ * injected frame keeps the sequence the client validates.
+ * @param terminal - BrowserTerminal of the shipped controller.
+ * @returns whether a frame was queued.
+ */
+function publishPalette(terminal) {
+  const colors = PALETTES[paletteId(currentConfig().palette)]
+  if (colors === undefined || colors === null) return false
+  const followers = terminal?.followers
+  if (!(followers instanceof Set) || followers.size === 0) return false
+  const previous = terminal.sequence
+  const sequence = (Number.isSafeInteger(previous) ? previous : 0) + 1
+  terminal.sequence = sequence
+  terminal.broadcast({ type: 'output', sequence, data: oscPalette(colors) })
+  if (typeof terminal.advance === 'function') terminal.advance()
+  return true
+}
+
+/**
+ * Collect the terminals a Session owner still holds.
+ * @param controller - mounted terminal controller.
+ * @returns the live terminal instances.
+ */
+function liveTerminals(controller) {
+  const terminals = []
+  const owners = controller?.owners
+  if (!(owners instanceof Map)) return terminals
+  for (const owner of owners.values()) {
+    const held = owner?.terminals
+    if (!(held instanceof Map)) continue
+    for (const terminal of held.values()) terminals.push(terminal)
+  }
+  return terminals
+}
+
+/**
+ * The one attach wrap this plugin installed, so unloading can restore the
+ * shipped implementation instead of leaving a wrapper over a dead plugin.
+ */
+let attachPatch
+
+/**
+ * Wrap the attach path of one terminal implementation so a freshly attached
+ * screen receives the configured palette right after its recovery snapshot.
+ * @param instance - one terminal instance of the shipped controller.
+ * @returns nothing; the wrap is remembered on the instance's prototype.
+ */
+function prepareTerminal(instance) {
+  if (instance === null || typeof instance !== 'object') return
+  if (attachPatch !== undefined) return
+  const prototype = Object.getPrototypeOf(instance)
+  if (prototype === null || prototype[ATTACH_PATCH] === true) return
+  const originalAttach = prototype.attach
+  if (typeof originalAttach !== 'function') {
+    live.warn('better-terminal: the terminal implementation exposes no attach(); palettes stay disabled')
+    return
+  }
+
+  function attach(input, limits, signal, inputWindow) {
+    const terminal = this
+    const stream = originalAttach.call(terminal, input, limits, signal, inputWindow)
+    // The snapshot is the first frame; the palette follows it so the client
+    // already has a screen to repaint, and so a reconnect repaints a new one.
+    return (async function* forwards() {
+      let pending = true
+      for await (const frame of stream) {
+        yield frame
+        if (!pending) continue
+        pending = false
+        try {
+          publishPalette(terminal)
+        } catch (error) {
+          live.warn('better-terminal: sending the terminal palette failed', error)
+        }
+      }
+    })()
+  }
+
+  Object.defineProperty(prototype, ATTACH_PATCH, { value: true, configurable: true, writable: true })
+  Object.defineProperty(prototype, 'attach', { value: attach, configurable: true, writable: true })
+  attachPatch = { prototype, original: originalAttach }
+}
+
+/**
+ * Restore the shipped attach implementation once the extension is unloaded.
+ * @returns nothing.
+ */
+function restoreAttachPatch() {
+  if (attachPatch === undefined) return
+  const { prototype, original } = attachPatch
+  attachPatch = undefined
+  Object.defineProperty(prototype, 'attach', { value: original, configurable: true, writable: true })
+  Reflect.deleteProperty(prototype, ATTACH_PATCH)
+}
+
+/**
  * Install the extension over the mounted terminal controller.
  * @param ctx - Host context owning the terminal controller.
  * @param config - validated plugin configuration holding the live fields.
@@ -335,6 +502,7 @@ function install(ctx) {
     live.warn('better-terminal: terminal controller does not expose shells/userLaunch; profiles stay disabled')
     return () => {}
   }
+  const originalTerminal = prototype.terminal
 
   // Parameter names stay `agent`/`signal`, because the Gateway derives the wire
   // signature of a source-described method from the method's own source text.
@@ -346,16 +514,53 @@ function install(ctx) {
     return launchProfile(this, originalUserLaunch, agent, request, signal)
   }
 
+  // The shipped lookups all pass through this helper before they touch a
+  // terminal, so wrapping it reaches the implementation the palette patch needs
+  // without depending on a private field of the controller itself.
+  const terminal = typeof originalTerminal === 'function'
+    ? function terminal(agent, id) {
+      const instance = originalTerminal.call(this, agent, id)
+      try {
+        prepareTerminal(instance)
+      } catch (error) {
+        live.warn('better-terminal: preparing the terminal screen failed', error)
+      }
+      return instance
+    }
+    : undefined
+
   Object.defineProperty(prototype, PATCH, { value: true, configurable: true, writable: true })
   Object.defineProperty(prototype, ORIGINAL, {
-    value: { shells: originalShells, userLaunch: originalUserLaunch },
+    value: { shells: originalShells, userLaunch: originalUserLaunch, terminal: originalTerminal },
     configurable: true,
     writable: true,
   })
   Object.defineProperty(prototype, 'shells', { value: shells, configurable: true, writable: true })
   Object.defineProperty(prototype, 'userLaunch', { value: userLaunch, configurable: true, writable: true })
+  if (terminal !== undefined) {
+    Object.defineProperty(prototype, 'terminal', { value: terminal, configurable: true, writable: true })
+  }
+
+  // The palette is part of the saved configuration, so a screen that is already
+  // attached repaints when it changes instead of waiting for a new terminal.
+  let painted = paletteId(currentConfig().palette)
+  const timer = setInterval(() => {
+    const next = paletteId(currentConfig().palette)
+    if (next === painted) return
+    painted = next
+    for (const instance of liveTerminals(controller)) {
+      try {
+        publishPalette(instance)
+      } catch (error) {
+        live.warn('better-terminal: repainting an open terminal failed', error)
+      }
+    }
+  }, 1000)
+  if (typeof timer?.unref === 'function') timer.unref()
 
   return () => {
+    clearInterval(timer)
+    restoreAttachPatch()
     if (prototype[PATCH] !== true) return
     const originals = prototype[ORIGINAL]
     if (originals !== undefined && typeof originals.shells === 'function') {
@@ -363,6 +568,9 @@ function install(ctx) {
     }
     if (originals !== undefined && typeof originals.userLaunch === 'function') {
       Object.defineProperty(prototype, 'userLaunch', { value: originals.userLaunch, configurable: true, writable: true })
+    }
+    if (originals !== undefined && typeof originals.terminal === 'function') {
+      Object.defineProperty(prototype, 'terminal', { value: originals.terminal, configurable: true, writable: true })
     }
     Reflect.deleteProperty(prototype, PATCH)
     Reflect.deleteProperty(prototype, ORIGINAL)
