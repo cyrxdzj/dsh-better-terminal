@@ -1,0 +1,10 @@
+# dsh-better-terminal bundle patch.
+#
+# One Host row mounts the plugin package. The browser half is served from the
+# package's `./client` export declared in `dsh.client`, so it needs no row of
+# its own. Both halves are addressed by the entry id `better-terminal`, which
+# is also the settings namespace of the plugin's Config: renaming the id would
+# orphan saved configuration.
+- insert:
+    - id: better-terminal
+      name: 'dsh-better-terminal'

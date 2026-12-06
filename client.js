@@ -1,0 +1,765 @@
+/**
+ * Browser half of dsh-better-terminal.
+ *
+ * Registers one page in the Settings panel ("终端" / "Terminal") that edits the
+ * terminal profiles the Host half launches. The page is a plain slot
+ * contribution: it renders its own controls against the host theme tokens and
+ * persists through the shared configuration forms service, so a save lands in
+ * the profile's patch and takes effect on the next new terminal.
+ */
+
+window.__ModuleLoader__.load({
+  id: 'dsh-better-terminal',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+
+    /** Locale namespace owned by this plugin. */
+    const NS = 'better-terminal'
+    /** Loader row id of the Host half; also the settings namespace of its Config. */
+    const ENTRY_ID = 'better-terminal'
+    /** Synthetic shell-path prefix shared with the Host half. */
+    const PROFILE_PREFIX = 'bt:'
+    /** Browser key the terminal feature remembers the last chosen shell under. */
+    const SHELL_KEY = 'dsh.terminal.shell'
+
+    /** Simplified Chinese dictionary; also the key set every other locale follows. */
+    const zh = {
+      nav: '终端',
+      title: '终端',
+      intro: '自定义「新建终端」可以启动的终端：启动命令、启动参数与环境变量，并指定默认终端。没有配置任何终端时，菜单保持 DSH 自动发现的 shell。',
+      loading: '正在读取终端配置…',
+      unavailable: '终端配置暂时不可用。',
+      unavailableHint: '通常是因为上层 patch 覆盖了插件配置，或该部署没有启用配置编辑。',
+      retry: '重试',
+      defaultTitle: '默认终端',
+      defaultLabel: '新建终端时优先使用',
+      defaultHint: '点击「新建终端」时直接使用它。在终端的 shell 菜单里另选一个，会改变下一次的选择。',
+      defaultNone: '跟随 DSH 默认（自动发现的第一个 shell）',
+      discoverTitle: '自动发现的 shell',
+      discoverLabel: '在菜单中保留自动发现的 shell',
+      discoverHint: '关闭后菜单只显示下面配置的终端。与某个终端启动同一可执行文件的自动项本来就会被隐藏。',
+      listTitle: '终端列表',
+      listHint: '这里的顺序就是新建终端菜单里的顺序。启动参数按空格拆分，含空格的参数用双引号包裹；环境变量每行一条 KEY=VALUE。',
+      empty: '还没有配置终端。用右边的下拉框添加一个预设，或选择「自定义」。',
+      addPlaceholder: '添加终端…',
+      namePlaceholder: '名称，例如 Git Bash',
+      commandLabel: '启动命令',
+      commandPlaceholder: '可执行文件路径或 PATH 中的命令，例如 pwsh.exe',
+      argsLabel: '启动参数',
+      argsPlaceholder: '例如 -NoLogo（空格分隔；含空格用双引号）',
+      envLabel: '环境变量',
+      envPlaceholder: '例如 COLORTERM=truecolor',
+      enabledLabel: '在菜单中显示',
+      makeDefault: '设为默认',
+      isDefault: '默认',
+      remove: '删除',
+      moveUp: '上移',
+      moveDown: '下移',
+      save: '保存',
+      saving: '正在保存…',
+      discard: '放弃更改',
+      saved: '已保存，新建终端时生效。',
+      saveFailed: '保存失败。',
+      saveConflict: '配置已被其他窗口修改，已重新读取，请确认后再保存。',
+      commandRequired: '「启动命令」不能为空。',
+      unsaved: '有未保存的更改',
+      done: '完成',
+      presetPwsh7: 'PowerShell 7（pwsh.exe）',
+      presetWindowsPowerShell: 'Windows PowerShell（powershell.exe）',
+      presetCmd: '命令提示符（cmd.exe）',
+      presetGitBash: 'Git Bash（常见安装路径）',
+      presetWsl: 'WSL（wsl.exe）',
+      presetNushell: 'Nushell（nu.exe）',
+      presetCustom: '自定义…',
+      gitBashWarning: '提示：这里填的是 git-bash.exe 时会另开一个窗口，无法作为终端使用；请改成 Git 安装目录下的 bin\\bash.exe。',
+      configFromHost: '这些设置保存在 DSH profile 的配置里，同一 Host 上的窗口共享。',
+      shellHint: '写入的环境变量会叠加在系统环境之上；COLORTERM=truecolor 默认已设置，可被下面的条目覆盖。',
+    }
+
+    /** English dictionary; must carry every key of {@link zh}. */
+    const en = {
+      nav: 'Terminal',
+      title: 'Terminal',
+      intro: 'Choose what "New terminal" can launch: the command, its arguments and environment, and which terminal is the default. With no profiles configured the menu keeps the shells DSH discovers.',
+      loading: 'Reading terminal configuration…',
+      unavailable: 'Terminal configuration is unavailable.',
+      unavailableHint: 'Usually a higher patch layer overrides the plugin configuration, or this deployment cannot edit configuration.',
+      retry: 'Retry',
+      defaultTitle: 'Default terminal',
+      defaultLabel: 'Preferred by "New terminal"',
+      defaultHint: 'Used directly when you click New terminal. Picking another shell from the terminal’s shell menu changes the choice for the next terminal.',
+      defaultNone: 'Follow DSH (the first discovered shell)',
+      discoverTitle: 'Discovered shells',
+      discoverLabel: 'Keep discovered shells in the menu',
+      discoverHint: 'Turn off to list only the terminals configured below. A discovered entry that starts the same executable as a profile is hidden anyway.',
+      listTitle: 'Terminals',
+      listHint: 'This order is the order of the new-terminal menu. Arguments split on spaces, so quote one that contains a space; environment variables are one KEY=VALUE per line.',
+      empty: 'No terminals configured yet. Add a preset from the menu on the right, or choose Custom.',
+      addPlaceholder: 'Add a terminal…',
+      namePlaceholder: 'Name, for example Git Bash',
+      commandLabel: 'Command',
+      commandPlaceholder: 'Executable path or a command on PATH, for example pwsh.exe',
+      argsLabel: 'Arguments',
+      argsPlaceholder: 'For example -NoLogo (space separated; quote arguments with spaces)',
+      envLabel: 'Environment',
+      envPlaceholder: 'For example COLORTERM=truecolor',
+      enabledLabel: 'Show in the menu',
+      makeDefault: 'Make default',
+      isDefault: 'Default',
+      remove: 'Remove',
+      moveUp: 'Move up',
+      moveDown: 'Move down',
+      save: 'Save',
+      saving: 'Saving…',
+      discard: 'Discard',
+      saved: 'Saved. The next terminal uses it.',
+      saveFailed: 'Saving failed.',
+      saveConflict: 'Another window changed this configuration. It was reloaded; check it and save again.',
+      commandRequired: 'The command must not be empty.',
+      unsaved: 'Unsaved changes',
+      done: 'Done',
+      presetPwsh7: 'PowerShell 7 (pwsh.exe)',
+      presetWindowsPowerShell: 'Windows PowerShell (powershell.exe)',
+      presetCmd: 'Command Prompt (cmd.exe)',
+      presetGitBash: 'Git Bash (usual install path)',
+      presetWsl: 'WSL (wsl.exe)',
+      presetNushell: 'Nushell (nu.exe)',
+      presetCustom: 'Custom…',
+      gitBashWarning: 'Note: git-bash.exe opens its own window and cannot serve as a terminal; use bin\\bash.exe inside the Git installation instead.',
+      configFromHost: 'These settings live in the DSH profile configuration, so every window on this host shares them.',
+      shellHint: 'Environment entries layer onto the system environment; COLORTERM=truecolor is set by default and can be overridden here.',
+    }
+
+    /** Seeds offered by the add menu. Every value stays editable after adding. */
+    const PRESETS = [
+      { key: 'pwsh7', label: 'presetPwsh7', name: 'PowerShell 7', command: 'pwsh.exe', args: ['-NoLogo'] },
+      { key: 'windows-powershell', label: 'presetWindowsPowerShell', name: 'Windows PowerShell', command: 'powershell.exe', args: ['-NoLogo'] },
+      { key: 'cmd', label: 'presetCmd', name: 'cmd', command: 'cmd.exe', args: [] },
+      { key: 'git-bash', label: 'presetGitBash', name: 'Git Bash', command: 'C:\\Program Files\\Git\\bin\\bash.exe', args: ['-l', '-i'] },
+      { key: 'wsl', label: 'presetWsl', name: 'WSL', command: 'wsl.exe', args: [] },
+      { key: 'nushell', label: 'presetNushell', name: 'Nushell', command: 'nu.exe', args: ['-l'] },
+      { key: 'custom', label: 'presetCustom', name: '', command: '', args: [] },
+    ]
+
+    /**
+     * Split an argument line the way a shell would, honoring single and double quotes.
+     * @param text - typed argument line.
+     * @returns the argument vector.
+     */
+    function parseArguments(text) {
+      const args = []
+      let current = ''
+      let quote = null
+      let started = false
+      for (const character of String(text)) {
+        if (quote !== null) {
+          if (character === quote) quote = null
+          else current += character
+          continue
+        }
+        if (character === '"' || character === "'") {
+          quote = character
+          started = true
+          continue
+        }
+        if (/\s/u.test(character)) {
+          if (started || current !== '') args.push(current)
+          current = ''
+          started = false
+          continue
+        }
+        current += character
+        started = true
+      }
+      if (started || current !== '') args.push(current)
+      return args
+    }
+
+    /**
+     * Render an argument vector back into an editable line.
+     * @param args - argument vector.
+     * @returns one space-separated line, quoting arguments that contain spaces.
+     */
+    function formatArguments(args) {
+      return args.map(argument => (/\s/u.test(argument) ? `"${argument.replace(/"/gu, '')}"` : argument)).join(' ')
+    }
+
+    /**
+     * Parse an environment editor block.
+     * @param text - lines of `KEY=VALUE`.
+     * @returns the environment map; malformed lines are ignored.
+     */
+    function parseEnvironment(text) {
+      const env = {}
+      for (const line of String(text).split('\n')) {
+        const trimmed = line.trim()
+        if (trimmed === '' || trimmed.startsWith('#')) continue
+        const index = trimmed.indexOf('=')
+        if (index <= 0) continue
+        const key = trimmed.slice(0, index).trim()
+        if (key === '') continue
+        env[key] = trimmed.slice(index + 1)
+      }
+      return env
+    }
+
+    /**
+     * Render an environment map into an editable block.
+     * @param env - environment map.
+     * @returns one `KEY=VALUE` per line.
+     */
+    function formatEnvironment(env) {
+      return Object.entries(env).map(([key, value]) => `${key}=${value}`).join('\n')
+    }
+
+    /**
+     * Read the stored form value into the persisted shape.
+     * @param value - namespace snapshot value.
+     * @returns profiles, default identity and the discovered-shell flag.
+     */
+    function normalizeValue(value) {
+      const source = value !== null && typeof value === 'object' ? value : {}
+      const profiles = Array.isArray(source.profiles) ? source.profiles : []
+      return {
+        profiles: profiles
+          .filter(profile => profile !== null && typeof profile === 'object')
+          .map(profile => ({
+            id: typeof profile.id === 'string' ? profile.id : '',
+            name: typeof profile.name === 'string' ? profile.name : '',
+            command: typeof profile.command === 'string' ? profile.command : '',
+            args: Array.isArray(profile.args) ? profile.args.map(argument => String(argument)) : [],
+            env: profile.env !== null && typeof profile.env === 'object' && !Array.isArray(profile.env)
+              ? Object.fromEntries(Object.entries(profile.env).map(([key, entry]) => [key, String(entry)]))
+              : {},
+            enabled: profile.enabled !== false,
+          })),
+        defaultProfileId: typeof source.defaultProfileId === 'string' ? source.defaultProfileId : '',
+        includeDiscovered: source.includeDiscovered !== false,
+      }
+    }
+
+    /**
+     * Project persisted values into the editor draft, which also carries the raw
+     * argument and environment text so typing never fights the parser.
+     * @param saved - persisted values.
+     * @returns an editable draft.
+     */
+    function draftOf(saved) {
+      return {
+        profiles: saved.profiles.map(profile => ({
+          ...profile,
+          args: [...profile.args],
+          env: { ...profile.env },
+          argsText: formatArguments(profile.args),
+          envText: formatEnvironment(profile.env),
+        })),
+        defaultProfileId: saved.defaultProfileId,
+        includeDiscovered: saved.includeDiscovered,
+      }
+    }
+
+    /**
+     * Project the editor draft back into persisted values.
+     * @param draft - editable draft.
+     * @returns values ready for the configuration form.
+     */
+    function savedOf(draft) {
+      return {
+        profiles: draft.profiles.map(profile => ({
+          id: profile.id,
+          name: String(profile.name ?? '').trim(),
+          command: String(profile.command ?? '').trim(),
+          args: parseArguments(profile.argsText),
+          env: parseEnvironment(profile.envText),
+          enabled: profile.enabled !== false,
+        })),
+        defaultProfileId: draft.defaultProfileId,
+        includeDiscovered: draft.includeDiscovered,
+      }
+    }
+
+    /**
+     * Compare two persisted value sets by content.
+     * @param left - first value set.
+     * @param right - second value set.
+     * @returns whether they are equivalent.
+     */
+    function sameValue(left, right) {
+      return JSON.stringify(left) === JSON.stringify(right)
+    }
+
+    /**
+     * Mint a stable identity for a new profile.
+     * @returns an identity matching the Host's accepted character set.
+     */
+    function newProfileId() {
+      return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    }
+
+    /** Component-local stylesheet, so the page needs no asset pipeline. */
+    const CSS = `
+.bt-section { display: flex; flex-direction: column; gap: 12px; max-width: 760px; color: var(--dsw-alias-label-primary); }
+.bt-heading { margin: 0; font-size: 18px; font-weight: 600; }
+.bt-intro { margin: 0; font-size: 13px; line-height: 1.6; color: var(--dsw-alias-label-tertiary); }
+.bt-body { display: flex; flex-direction: column; gap: 12px; }
+.bt-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); }
+.bt-cardHead { display: flex; flex-direction: column; gap: 4px; }
+.bt-cardTitle { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.bt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bt-label { font-size: 13px; font-weight: 500; }
+.bt-hint { margin: 0; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-tertiary); }
+.bt-select { box-sizing: border-box; height: 32px; max-width: 340px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; }
+.bt-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.bt-add { max-width: 240px; }
+.bt-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dsw-alias-label-primary); cursor: pointer; }
+.bt-check input { width: 14px; height: 14px; accent-color: var(--dsw-alias-state-business-primary); }
+.bt-listHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
+.bt-profile { gap: 12px; }
+.bt-profile-off { opacity: 0.62; }
+.bt-profileHead { display: flex; align-items: center; gap: 8px; }
+.bt-profileIndex { min-width: 18px; font-size: 12px; color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.bt-name { flex: 1; min-width: 120px; }
+.bt-field { display: flex; flex-direction: column; gap: 4px; }
+.bt-fieldLabel { font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.bt-input { box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; }
+.bt-input:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.bt-input.bt-invalid { border-color: var(--dsw-alias-state-error-primary); }
+.bt-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.bt-textarea { height: auto; min-height: 50px; padding: 6px 10px; line-height: 1.5; resize: vertical; }
+.bt-invalidText { font-size: 12px; color: var(--dsw-alias-state-error-primary); }
+.bt-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+.bt-button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 14px; border: none; border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; cursor: pointer; }
+.bt-button:disabled { cursor: default; opacity: 0.4; }
+.bt-primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
+.bt-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+.bt-ghost:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.bt-ghost:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }
+.bt-outline { box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l4); }
+.bt-small { height: 26px; padding: 0 8px; font-size: 12px; }
+.bt-icon { width: 26px; height: 26px; padding: 0; font-size: 13px; }
+.bt-danger { color: var(--dsw-alias-state-error-primary); }
+.bt-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-label-primary-foreground); font-size: 11px; line-height: 17px; font-weight: 500; }
+.bt-status { margin: 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.bt-status-ok { color: var(--dsw-alias-state-success-primary); }
+.bt-status-error { color: var(--dsw-alias-state-error-primary); }
+.bt-footNote { margin: 0; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-dimmed); }
+`
+
+    /**
+     * Render one named style element, so a remount replaces it instead of stacking copies.
+     * @returns the style element.
+     */
+    function Styles() {
+      return h('style', null, CSS)
+    }
+
+    /**
+     * Navigation glyph of the section, drawn in the current text color.
+     * @param props - requested square edge in pixels.
+     * @returns the icon element.
+     */
+    function SectionIcon(props) {
+      const edge = typeof props?.size === 'number' && props.size > 0 ? props.size : 16
+      return h('svg', {
+        width: edge, height: edge, viewBox: '0 0 36 36', fill: 'none',
+        'aria-hidden': 'true', focusable: 'false',
+      },
+      h('rect', { x: 5.5, y: 7.5, width: 25, height: 21, rx: 3.5, stroke: 'currentColor', strokeWidth: 1.7, opacity: 0.85 }),
+      h('path', { d: 'M5.5 13.2H30.5', stroke: 'currentColor', strokeWidth: 1.3, opacity: 0.45 }),
+      h('path', { d: 'M10.6 17.4 14 20.6l-3.4 3.2', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+      h('rect', { x: 17, y: 20.1, width: 7.8, height: 2.7, rx: 1.35, fill: 'currentColor' }))
+    }
+
+    /** State shown before the plugin instance publishes its store. */
+    const INITIAL_STATE = {
+      phase: 'loading',
+      saved: { profiles: [], defaultProfileId: '', includeDiscovered: true },
+      draft: { profiles: [], defaultProfileId: '', includeDiscovered: true },
+      notice: undefined,
+      error: undefined,
+      saving: false,
+    }
+
+    /**
+     * Observable the section subscribes to. The plugin instance replaces the
+     * two functions with its own store while it is loaded, which keeps the page
+     * renderable even if it outlives the instance for one frame.
+     */
+    const pageState = {
+      subscribe: () => () => {},
+      getSnapshot: () => INITIAL_STATE,
+    }
+
+    /**
+     * The "Terminal" settings page. The page state lives in the module-level
+     * store that `apply` installs, so switching sections (which unmounts the
+     * page) keeps unsaved drafts.
+     * @param props - slot runtime props, the bound locale and the injected face.
+     * @returns the section element tree.
+     */
+    function TerminalSettingsSection(props) {
+      const { t, close, save, discard, mutateDraft, reload } = props
+      const state = React.useSyncExternalStore(pageState.subscribe, pageState.getSnapshot)
+      const draft = state.draft
+      const dirty = !sameValue(savedOf(draft), state.saved)
+      const valid = draft.profiles.every(profile => String(profile.command ?? '').trim() !== '')
+      const defaultId = draft.profiles.some(profile => profile.id === draft.defaultProfileId && profile.enabled)
+        ? draft.defaultProfileId
+        : ''
+      const gitBashWarning = draft.profiles.some(profile => /git-bash\.exe$/iu.test(String(profile.command ?? '').trim()))
+
+      const patchProfile = (index, patch) => {
+        mutateDraft(current => ({
+          ...current,
+          profiles: current.profiles.map((profile, position) => (position === index ? { ...profile, ...patch } : profile)),
+        }))
+      }
+
+      const removeProfile = (index) => {
+        mutateDraft((current) => {
+          const removed = current.profiles[index]
+          const profiles = current.profiles.filter((_, position) => position !== index)
+          return {
+            ...current,
+            profiles,
+            defaultProfileId: removed !== undefined && current.defaultProfileId === removed.id
+              ? (profiles.find(profile => profile.enabled)?.id ?? '')
+              : current.defaultProfileId,
+          }
+        })
+      }
+
+      const moveProfile = (index, offset) => {
+        mutateDraft((current) => {
+          const target = index + offset
+          if (target < 0 || target >= current.profiles.length) return current
+          const profiles = [...current.profiles]
+          const [moved] = profiles.splice(index, 1)
+          profiles.splice(target, 0, moved)
+          return { ...current, profiles }
+        })
+      }
+
+      const addPreset = (key) => {
+        const preset = PRESETS.find(candidate => candidate.key === key)
+        if (preset === undefined) return
+        mutateDraft(current => ({
+          ...current,
+          profiles: [...current.profiles, {
+            id: newProfileId(),
+            name: preset.name,
+            command: preset.command,
+            args: [...preset.args],
+            env: {},
+            enabled: true,
+            argsText: formatArguments(preset.args),
+            envText: '',
+          }],
+        }))
+      }
+
+      const card = children => h('div', { className: 'bt-card' }, ...children)
+      const groupTitle = (title, hint) => h('div', { className: 'bt-cardHead' },
+        h('span', { className: 'bt-cardTitle' }, title),
+        hint !== undefined && h('p', { className: 'bt-hint' }, hint))
+
+      const statusLine = () => {
+        if (state.error !== undefined) return h('p', { className: 'bt-status bt-status-error', role: 'alert' }, state.error)
+        if (state.notice !== undefined) return h('p', { className: 'bt-status bt-status-ok', role: 'status' }, state.notice)
+        if (dirty) return h('p', { className: 'bt-status', role: 'status' }, t('unsaved'))
+        return null
+      }
+
+      const profileCard = (profile, index) => h('div', {
+        key: profile.id,
+        className: `bt-card bt-profile${profile.enabled ? '' : ' bt-profile-off'}`,
+      },
+      h('div', { className: 'bt-profileHead' },
+        h('span', { className: 'bt-profileIndex' }, String(index + 1)),
+        h('input', {
+          className: 'bt-input bt-name',
+          value: profile.name,
+          placeholder: t('namePlaceholder'),
+          'aria-label': t('namePlaceholder'),
+          onChange: (event) => { patchProfile(index, { name: event.currentTarget.value }) },
+        }),
+        draft.defaultProfileId === profile.id
+          ? h('span', { className: 'bt-badge' }, t('isDefault'))
+          : h('button', {
+            type: 'button',
+            className: 'bt-button bt-ghost bt-small',
+            onClick: () => { mutateDraft(current => ({ ...current, defaultProfileId: profile.id })) },
+          }, t('makeDefault')),
+        h('button', {
+          type: 'button', className: 'bt-button bt-ghost bt-icon', 'aria-label': t('moveUp'),
+          disabled: index === 0, onClick: () => { moveProfile(index, -1) },
+        }, '↑'),
+        h('button', {
+          type: 'button', className: 'bt-button bt-ghost bt-icon', 'aria-label': t('moveDown'),
+          disabled: index === draft.profiles.length - 1, onClick: () => { moveProfile(index, 1) },
+        }, '↓'),
+        h('button', {
+          type: 'button', className: 'bt-button bt-ghost bt-danger bt-small',
+          onClick: () => { removeProfile(index) },
+        }, t('remove'))),
+      h('label', { className: 'bt-field' },
+        h('span', { className: 'bt-fieldLabel' }, t('commandLabel')),
+        h('input', {
+          className: `bt-input bt-mono${String(profile.command ?? '').trim() === '' ? ' bt-invalid' : ''}`,
+          value: profile.command,
+          placeholder: t('commandPlaceholder'),
+          'aria-invalid': String(profile.command ?? '').trim() === '',
+          onChange: (event) => { patchProfile(index, { command: event.currentTarget.value }) },
+        }),
+        String(profile.command ?? '').trim() === '' && h('span', { className: 'bt-invalidText' }, t('commandRequired'))),
+      h('label', { className: 'bt-field' },
+        h('span', { className: 'bt-fieldLabel' }, t('argsLabel')),
+        h('input', {
+          className: 'bt-input bt-mono',
+          value: profile.argsText,
+          placeholder: t('argsPlaceholder'),
+          onChange: (event) => { patchProfile(index, { argsText: event.currentTarget.value }) },
+        })),
+      h('label', { className: 'bt-field' },
+        h('span', { className: 'bt-fieldLabel' }, t('envLabel')),
+        h('textarea', {
+          className: 'bt-input bt-mono bt-textarea',
+          rows: 2,
+          value: profile.envText,
+          placeholder: t('envPlaceholder'),
+          onChange: (event) => { patchProfile(index, { envText: event.currentTarget.value }) },
+        })),
+      h('label', { className: 'bt-check' },
+        h('input', {
+          type: 'checkbox',
+          checked: profile.enabled,
+          onChange: (event) => { patchProfile(index, { enabled: event.currentTarget.checked }) },
+        }),
+        h('span', {}, t('enabledLabel'))))
+
+      const content = () => {
+        if (state.phase === 'loading') return h('p', { className: 'bt-hint' }, t('loading'))
+        if (state.phase === 'unavailable') {
+          return card([
+            h('p', { className: 'bt-status bt-status-error' }, t('unavailable')),
+            h('p', { className: 'bt-hint' }, t('unavailableHint')),
+            h('div', { className: 'bt-actions' },
+              h('button', { type: 'button', className: 'bt-button bt-outline', onClick: () => { reload() } }, t('retry')),
+              h('button', { type: 'button', className: 'bt-button bt-ghost', onClick: () => { close() } }, t('done'))),
+          ])
+        }
+        return h('div', { className: 'bt-body' },
+          card([
+            groupTitle(t('defaultTitle'), t('defaultHint')),
+            h('div', { className: 'bt-row' },
+              h('label', { className: 'bt-label', htmlFor: 'bt-default' }, t('defaultLabel')),
+              h('select', {
+                id: 'bt-default',
+                className: 'bt-select',
+                value: defaultId,
+                onChange: (event) => { mutateDraft(current => ({ ...current, defaultProfileId: event.currentTarget.value })) },
+              },
+              h('option', { value: '' }, t('defaultNone')),
+              draft.profiles.filter(profile => profile.enabled).map(profile => h('option', { key: profile.id, value: profile.id },
+                String(profile.name ?? '').trim() || String(profile.command ?? '').trim() || profile.id)))),
+          ]),
+          card([
+            groupTitle(t('discoverTitle')),
+            h('label', { className: 'bt-check' },
+              h('input', {
+                type: 'checkbox',
+                checked: draft.includeDiscovered,
+                onChange: (event) => { mutateDraft(current => ({ ...current, includeDiscovered: event.currentTarget.checked })) },
+              }),
+              h('span', {}, t('discoverLabel'))),
+            h('p', { className: 'bt-hint' }, t('discoverHint')),
+          ]),
+          h('div', { className: 'bt-listHead' },
+            h('span', { className: 'bt-cardTitle' }, t('listTitle')),
+            h('select', {
+              className: 'bt-select bt-add',
+              value: '',
+              'aria-label': t('addPlaceholder'),
+              onChange: (event) => { const key = event.currentTarget.value; addPreset(key) },
+            },
+            h('option', { value: '' }, t('addPlaceholder')),
+            PRESETS.map(preset => h('option', { key: preset.key, value: preset.key }, t(preset.label))))),
+          h('p', { className: 'bt-hint' }, t('listHint')),
+          draft.profiles.length === 0
+            ? card([h('p', { className: 'bt-hint' }, t('empty'))])
+            : h('div', { className: 'bt-body' }, ...draft.profiles.map(profileCard)),
+          gitBashWarning && h('p', { className: 'bt-status bt-status-error' }, t('gitBashWarning')),
+          h('p', { className: 'bt-hint' }, t('shellHint')),
+          h('div', { className: 'bt-actions' },
+            h('button', {
+              type: 'button', className: 'bt-button bt-primary', disabled: state.saving || !dirty || !valid,
+              onClick: () => { void save() },
+            }, state.saving ? t('saving') : t('save')),
+            h('button', {
+              type: 'button', className: 'bt-button bt-ghost', disabled: state.saving || !dirty,
+              onClick: () => { discard() },
+            }, t('discard')),
+            h('button', {
+              type: 'button', className: 'bt-button bt-ghost', style: { marginLeft: 'auto' },
+              onClick: () => { close() },
+            }, t('done'))),
+          statusLine(),
+          h('p', { className: 'bt-footNote' }, t('configFromHost')))
+      }
+
+      return h('section', { className: 'bt-section' },
+        h(Styles, null),
+        h('h2', { className: 'bt-heading' }, t('title')),
+        h('p', { className: 'bt-intro' }, t('intro')),
+        content())
+    }
+
+    /**
+     * Register the settings page and its dictionary.
+     * @param ctx - Client root context.
+     */
+    function apply(ctx) {
+      const t = ctx.locale.bind(NS)
+      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'better-terminal: dictionaries')
+
+      /** Minimal observable store: the snapshot keeps its reference until a change. */
+      let state = INITIAL_STATE
+      const listeners = new Set()
+      const store = {
+        getSnapshot: () => state,
+        subscribe: (listener) => {
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+      }
+      pageState.subscribe = store.subscribe
+      pageState.getSnapshot = store.getSnapshot
+      const setState = (patch) => {
+        state = { ...state, ...patch }
+        for (const listener of [...listeners]) listener()
+      }
+
+      const form = ctx.configForms.get(ENTRY_ID)
+
+      /** Fold the configuration form snapshot into the page state. */
+      const syncFromForm = () => {
+        const snapshot = form.getSnapshot()
+        if (snapshot.status === 'loading') {
+          if (state.phase !== 'loading') setState({ phase: 'loading' })
+          return
+        }
+        if (snapshot.status === 'unavailable' || snapshot.value === undefined) {
+          if (state.phase !== 'unavailable') setState({ phase: 'unavailable' })
+          return
+        }
+        const saved = normalizeValue(snapshot.value)
+        const savedChanged = !sameValue(saved, state.saved)
+        const edited = state.phase === 'ready' && !sameValue(savedOf(state.draft), state.saved)
+        const patch = {
+          phase: 'ready',
+          saved,
+          draft: savedChanged && !edited ? draftOf(saved) : state.draft,
+        }
+        if (savedChanged) {
+          patch.notice = undefined
+          patch.error = undefined
+        }
+        const draftChanged = patch.draft !== state.draft
+        if (state.phase !== 'ready' || savedChanged || draftChanged) setState(patch)
+      }
+
+      ctx.effect(() => form.subscribe(syncFromForm), 'better-terminal: form subscription')
+      syncFromForm()
+
+      const mutateDraft = (mutator) => {
+        setState({ draft: mutator(state.draft), notice: undefined, error: undefined })
+      }
+
+      /**
+       * Remember the saved default in this browser, so the plain "New terminal"
+       * action opens it instead of the previously chosen shell.
+       * @param defaultProfileId - identity of the default profile.
+       */
+      const rememberDefault = (defaultProfileId) => {
+        try {
+          const terminals = ctx.get('webTerminals')
+          const remember = typeof terminals?.selectShell === 'function'
+            ? path => { terminals.selectShell(path) }
+            : path => { globalThis.localStorage?.setItem(SHELL_KEY, path) }
+          if (defaultProfileId !== '') {
+            remember(`${PROFILE_PREFIX}${defaultProfileId}`)
+            return
+          }
+          if (typeof terminals?.selectShell === 'function') return
+          if ((globalThis.localStorage?.getItem(SHELL_KEY) ?? '').startsWith(PROFILE_PREFIX)) globalThis.localStorage?.removeItem(SHELL_KEY)
+        } catch (error) {
+          ctx.logger?.warn?.('better-terminal: remembering the default terminal failed', error)
+        }
+      }
+
+      const save = async () => {
+        const value = savedOf(state.draft)
+        if (value.profiles.some(profile => profile.command === '')) {
+          setState({ error: t('commandRequired'), notice: undefined })
+          return
+        }
+        const enabled = value.profiles.filter(profile => profile.enabled).map(profile => profile.id)
+        const defaultProfileId = enabled.includes(value.defaultProfileId) ? value.defaultProfileId : ''
+        setState({ saving: true, notice: undefined, error: undefined })
+        let accepted
+        try {
+          accepted = await form.mutate([
+            { op: 'set', path: ['profiles'], value: value.profiles },
+            { op: 'set', path: ['defaultProfileId'], value: defaultProfileId },
+            { op: 'set', path: ['includeDiscovered'], value: value.includeDiscovered },
+          ], form.getSnapshot().revision)
+        } catch (error) {
+          setState({ saving: false, error: `${t('saveFailed')} ${error instanceof Error ? error.message : String(error)}` })
+          return
+        }
+        if (accepted !== true) {
+          setState({ saving: false, error: t('saveConflict') })
+          return
+        }
+        setState({ saving: false, notice: t('saved') })
+        rememberDefault(defaultProfileId)
+      }
+
+      const discard = () => {
+        setState({ draft: draftOf(state.saved), notice: undefined, error: undefined })
+      }
+
+      const reload = () => {
+        setState({ phase: 'loading', notice: undefined, error: undefined })
+        void ctx.configForms.describe().ensure()
+      }
+
+      ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+        name: 'settings.section.icon',
+        id: ENTRY_ID,
+        order: 55,
+        label: () => t('nav'),
+      }, SectionIcon)), 'better-terminal: settings icon')
+
+      ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: ENTRY_ID,
+        order: 55,
+        label: () => t('nav'),
+        locale: NS,
+        inject: () => ({
+          save,
+          discard,
+          mutateDraft,
+          reload,
+        }),
+      }, TerminalSettingsSection)), 'better-terminal: settings page')
+    }
+
+    return {
+      inject: ['slots', 'locale', 'configForms'],
+      apply,
+    }
+  },
+})
