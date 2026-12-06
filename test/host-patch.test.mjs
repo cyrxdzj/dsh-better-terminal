@@ -71,6 +71,12 @@ function makeContext(controller) {
           settings: { configure: () => () => {} },
         })
       }
+      if (names.includes('terminalController')) {
+        callback({
+          get: (name) => (name === 'terminalController' ? controller : undefined),
+          effect: (cb, label) => { effects.push({ label, dispose: cb() }) },
+        })
+      }
     },
     get(name) {
       if (name === 'terminalController') return controller
@@ -262,7 +268,37 @@ const afterDispose = await controller.shells(agent, signal)
 assert.equal(afterDispose.length, 3)
 assert.equal(afterDispose[0].path, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
 
-// 14. Duplicate and hostile identities stay distinct instead of colliding.
+// 14. A controller that mounts later still receives the extension, which is the
+//     order a cold start can produce.
+save(config, {
+  profiles: [{ id: 'late', name: 'Late', command: 'bash.exe' }],
+  defaultProfileId: 'late',
+})
+const lateEffects = []
+const latePending = []
+let lateController
+const lateCtx = {
+  logger: { warn: () => {}, info: () => {} },
+  fiber: { id: 'late-fiber' },
+  effect: (callback, label) => { lateEffects.push({ label, dispose: callback() }) },
+  inject: (names, callback) => { if (names.includes('terminalController')) latePending.push(callback) },
+  get: (name) => (name === 'terminalController' ? lateController : undefined),
+}
+apply(lateCtx, config)
+assert.equal(latePending.length, 1, 'the extension must wait for the service instead of reading it once')
+lateController = new FakeController()
+for (const entry of latePending.splice(0)) {
+  entry({
+    get: (name) => (name === 'terminalController' ? lateController : undefined),
+    effect: (callback, label) => { lateEffects.push({ label, dispose: callback() }) },
+  })
+}
+const lateShells = await lateController.shells(agent, signal)
+assert.equal(lateShells[0].path, 'bt:late', 'the configured profile must appear once the controller mounts')
+assert.equal(lateShells[0].name, 'Late')
+for (const effect of lateEffects) effect.dispose()
+
+// 15. Duplicate and hostile identities stay distinct instead of colliding.
 save(config, {
   profiles: [
     { id: 'same', name: 'First', command: 'a.exe' },

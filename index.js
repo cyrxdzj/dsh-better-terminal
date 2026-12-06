@@ -469,7 +469,13 @@ export function apply(ctx, config) {
     }
   }
 
-  ctx.effect(() => install(ctx), 'better-terminal: terminal controller extension')
+  // The controller mounts asynchronously, so wait for the service instead of
+  // reading it once: on a cold start this plugin can be applied before the
+  // controller exists, and a one-shot `get` would silently leave the menu on
+  // the shells DSH discovered by itself.
+  ctx.inject(['terminalController'], (terminals) => {
+    terminals.effect(() => install(terminals), 'better-terminal: terminal controller extension')
+  })
   // The section owns its own page, so the generated Plugins form would duplicate it.
   ctx.inject(['settings'], (settingsCtx) => {
     ctx.effect(
@@ -481,12 +487,15 @@ export function apply(ctx, config) {
 
 /**
  * Patch the controller prototype once and report the live extension.
- * @param ctx - Host context owning the terminal controller.
+ * @param ctx - Host context whose `terminalController` is available.
  * @returns the disposer restoring the original methods.
  */
 function install(ctx) {
   const service = ctx.get('terminalController')
-  if (service === undefined || service === null) return () => {}
+  if (service === undefined || service === null) {
+    live.warn('better-terminal: the terminal controller is not mounted; terminal profiles stay disabled')
+    return () => {}
+  }
   // The Gateway exposes a traced view; its frozen binding names the real instance.
   const binding = Reflect.get(service, 'typertRemote')
   const controller = binding !== undefined && binding !== null && typeof binding === 'object' && binding.service !== undefined
@@ -538,7 +547,12 @@ function install(ctx) {
   Object.defineProperty(prototype, 'shells', { value: shells, configurable: true, writable: true })
   Object.defineProperty(prototype, 'userLaunch', { value: userLaunch, configurable: true, writable: true })
   if (terminal !== undefined) {
-    Object.defineProperty(prototype, 'terminal', { value: terminal, configurable: true, writable: true })
+    try {
+      Object.defineProperty(prototype, 'terminal', { value: terminal, configurable: true, writable: true })
+    } catch (error) {
+      // Losing this wrap costs the palette, never the configured profiles.
+      live.warn('better-terminal: wrapping the terminal lookup failed; palettes stay disabled', error)
+    }
   }
 
   // The palette is part of the saved configuration, so a screen that is already
@@ -570,7 +584,11 @@ function install(ctx) {
       Object.defineProperty(prototype, 'userLaunch', { value: originals.userLaunch, configurable: true, writable: true })
     }
     if (originals !== undefined && typeof originals.terminal === 'function') {
-      Object.defineProperty(prototype, 'terminal', { value: originals.terminal, configurable: true, writable: true })
+      try {
+        Object.defineProperty(prototype, 'terminal', { value: originals.terminal, configurable: true, writable: true })
+      } catch {
+        // Close enough: the palette wrap is gone with the rest of the extension.
+      }
     }
     Reflect.deleteProperty(prototype, PATCH)
     Reflect.deleteProperty(prototype, ORIGINAL)
