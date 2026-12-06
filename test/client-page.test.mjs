@@ -78,6 +78,30 @@ const form = {
   },
 }
 
+/** The application theme namespace that owns the terminal font. */
+const themeState = { status: 'ready', value: { terminalFontFamily: '' }, revision: 1, writable: true }
+const themeListeners = new Set()
+
+function notifyTheme() {
+  for (const listener of [...themeListeners]) listener()
+}
+
+const themeForm = {
+  getSnapshot: () => themeState,
+  subscribe(listener) {
+    themeListeners.add(listener)
+    return () => { themeListeners.delete(listener) }
+  },
+  async mutate(ops) {
+    const next = { ...(themeState.value ?? {}) }
+    for (const op of ops) if (op.op === 'set') next[op.path[0]] = op.value
+    themeState.value = next
+    themeState.revision += 1
+    notifyTheme()
+    return true
+  },
+}
+
 let dictionaries
 const registrations = new Map()
 const effects = []
@@ -100,7 +124,11 @@ const ctx = {
     },
   },
   configForms: {
-    get: (entryId) => { assert.equal(entryId, 'better-terminal'); return form },
+    get: (entryId) => {
+      if (entryId === 'ui-theme') return themeForm
+      assert.equal(entryId, 'better-terminal')
+      return form
+    },
     describe: () => ({ ensure: async () => {} }),
   },
   get: () => undefined,
@@ -263,7 +291,32 @@ notify()
 assert.match(textOf(render()), /WSL/)
 assert.match(textOf(render()), /默认/)
 
-// 13. Every emitted element carries a tag or component plus an options object.
+// 13. The appearance card previews the palette and edits the terminal font.
+tree = render()
+const paletteSelect = find(tree, node => node.type === 'select' && node.props.id === 'bt-palette')[0]
+assert.ok(paletteSelect !== undefined, 'the palette selector must render')
+assert.equal(paletteSelect.props.value, 'campbell')
+assert.equal(find(tree, node => node.type === 'span' && node.props.className === 'bt-swatch').length, 16)
+const fontInput = find(tree, node => node.type === 'input' && node.props.id === 'bt-font')[0]
+assert.equal(fontInput.props.value, '')
+assert.equal(fontInput.props.disabled, false)
+
+// 14. A palette change is saved with this plugin's configuration.
+paletteSelect.props.onChange({ currentTarget: { value: 'dracula' } })
+assert.match(textOf(render()), /有未保存的更改/)
+await face.save()
+assert.equal(formState.value.palette, 'dracula')
+
+// 15. The terminal font is written to the application theme, which owns it.
+find(render(), node => node.type === 'input' && node.props.id === 'bt-font')[0]
+  .props.onChange({ currentTarget: { value: 'JetBrains Mono' } })
+assert.match(textOf(render()), /有未保存的更改/)
+await face.save()
+assert.equal(themeState.value.terminalFontFamily, 'JetBrains Mono')
+assert.equal(formState.value.palette, 'dracula')
+assert.match(textOf(render()), /已保存/)
+
+// 16. Every emitted element carries a tag or component plus an options object.
 for (const element of elements) {
   assert.ok(typeof element.type === 'string' || typeof element.type === 'function')
   assert.ok(element.props !== null && typeof element.props === 'object')

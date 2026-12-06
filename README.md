@@ -17,12 +17,38 @@ Everything lives in **Settings → Terminal**.
   configured order — and each one opens as a real PTY tab titled with its name.
 - The default profile is what the plain **New terminal** action opens.
 - With no profiles configured, the menu is exactly the shell discovery DSH ships.
+- **Appearance**: an ANSI color scheme (Campbell, Campbell Powershell, One Half
+  Dark, Solarized Dark, Dracula, or "leave unchanged") and the terminal font.
+
+## Why appearance needs its own switch
+
+The shipped sidebar terminal takes only the foreground and background color from
+the application theme; the sixteen ANSI colors are left to xterm.js, which fills
+them from its built-in **Tango** palette. A prompt therefore looks markedly
+darker here than in Windows Terminal, whose default is **Campbell**: the same
+blue is `#3465a4` instead of `#0037DA`.
+
+The terminal also renders with DSH's font stack (`ui-monospace, … Consolas`).
+When a prompt theme uses Powerline or Nerd Font glyphs, the missing ones show up
+as boxes — the font simply has no glyph for them.
+
+This plugin fixes what it can reach without replacing the emulator:
+
+- The chosen palette is written into the terminal as **OSC 4** output, right
+  after the recovery snapshot, exactly as if the running program had printed it.
+  The screen keeps those entries when it re-applies the application colors, and a
+  saved change repaints terminals that are already open.
+- The terminal font is **not** duplicated here: the page edits DSH's own
+  `ui-theme` setting (`terminalFontFamily`), so the two never disagree. Pick the
+  same face Windows Terminal uses (for example `JetBrains Mono`) and the arrows
+  and branch icons come back.
 
 ## How it works
 
 The Host half extends the mounted terminal controller in place: `shells()`
-reports the configured profiles and `userLaunch()` starts them. The Browser half
-only renders the settings page. Configuration is stored as live (volatile)
+reports the configured profiles, `userLaunch()` starts them, and the terminal
+lookup installs a wrap on the attach path that sends the palette. The Browser
+half only renders the settings page. Configuration is stored as live (volatile)
 fields of the plugin's own Config, so saving writes the profile patch and the
 next terminal picks it up without a restart.
 
@@ -48,11 +74,11 @@ The suites are plain Node ESM scripts executed by the harness's own runtime
 real projection code:
 
 - `test/host-patch.test.mjs` — the controller patch: menu composition, launching,
-  live saves, identity collisions, teardown.
+  live saves, identity collisions, palette delivery and repaint, teardown.
 - `test/config-contract.test.mjs` — the hand-written `Config` against Cordis'
   resolution path, the settings projection, and the schema the browser rehydrates.
 - `test/client-page.test.mjs` — the settings page: rendering per phase, preset
-  insertion, save payload, discard, and dictionary parity.
+  insertion, save payload, discard, palette and font editing, dictionary parity.
 
 ## Requirements and limits
 
@@ -66,6 +92,10 @@ real projection code:
   names the profile and the command; the menu still lists it.
 - `git-bash.exe` opens its own window and cannot serve as a terminal — use
   `bin\bash.exe` from the Git installation.
-- The sidebar terminal's emulator is not replaceable by a plugin, so appearance
-  stays with DSH's own terminal (theme colors, font, scrollback). This plugin
-  configures what is launched, not how it is drawn.
+- The emulator belongs to DSH; this plugin cannot replace it. Scrollback, cursor
+  shape, ligatures and font *size* stay with DSH's own settings, and the palette
+  reaches the screen through terminal output rather than a renderer option — so
+  a palette change repaints, but a font change only takes effect through the
+  theme settings it edits.
+- The palette is applied to every sidebar terminal on this Host, including ones
+  the agent opens.

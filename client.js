@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '终端',
       title: '终端',
-      intro: '自定义「新建终端」可以启动的终端：启动命令、启动参数与环境变量，并指定默认终端。没有配置任何终端时，菜单保持 DSH 自动发现的 shell。',
+      intro: '自定义「新建终端」可以启动的终端：启动命令、启动参数与环境变量，指定默认终端，并调整终端的配色与字体。没有配置任何终端时，菜单保持 DSH 自动发现的 shell。',
       loading: '正在读取终端配置…',
       unavailable: '终端配置暂时不可用。',
       unavailableHint: '通常是因为上层 patch 覆盖了插件配置，或该部署没有启用配置编辑。',
@@ -75,13 +75,30 @@ window.__ModuleLoader__.load({
       gitBashWarning: '提示：这里填的是 git-bash.exe 时会另开一个窗口，无法作为终端使用；请改成 Git 安装目录下的 bin\\bash.exe。',
       configFromHost: '这些设置保存在 DSH profile 的配置里，同一 Host 上的窗口共享。',
       shellHint: '写入的环境变量会叠加在系统环境之上；COLORTERM=truecolor 默认已设置，可被下面的条目覆盖。',
+      appearanceTitle: '终端外观',
+      appearanceHint: '配色存在本插件的配置里，字体写进 DSH 的「外观」设置；两者都在点「保存」后生效，已经打开的终端也会跟着变。',
+      paletteLabel: '配色方案',
+      paletteHint: 'DSH 终端只从应用主题取前景色和背景色，16 个 ANSI 颜色用的是 xterm 内置的 Tango 调色板，所以同一个 prompt 在 Windows Terminal 里鲜艳、这里发暗。选定后插件会把颜色直接送进终端。',
+      paletteCampbell: 'Campbell（Windows Terminal 默认）',
+      paletteCampbellPowershell: 'Campbell Powershell（浅色）',
+      paletteOneHalfDark: 'One Half Dark',
+      paletteSolarizedDark: 'Solarized Dark',
+      paletteDracula: 'Dracula',
+      paletteNone: '不修改（跟随 xterm 内置调色板）',
+      fontLabel: '终端字体',
+      fontPlaceholder: '例如 JetBrains Mono；留空使用默认字体',
+      fontHint: 'Powerline 箭头、分支图标显示成方块，是字体里缺这些字形。填成 Windows Terminal 里的同一个字体名即可一致；此设置写入「外观 → 终端字体」。',
+      fontDetected: '本机检测到：',
+      fontUse: '使用',
+      fontUnavailable: '读不到「外观」设置，请到「外观 → 终端字体」里修改。',
+      fontSaveFailed: '字体没有写入「外观」设置。',
     }
 
     /** English dictionary; must carry every key of {@link zh}. */
     const en = {
       nav: 'Terminal',
       title: 'Terminal',
-      intro: 'Choose what "New terminal" can launch: the command, its arguments and environment, and which terminal is the default. With no profiles configured the menu keeps the shells DSH discovers.',
+      intro: 'Choose what "New terminal" can launch — command, arguments and environment — which terminal is the default, and how the terminal looks. With no profiles configured the menu keeps the shells DSH discovers.',
       loading: 'Reading terminal configuration…',
       unavailable: 'Terminal configuration is unavailable.',
       unavailableHint: 'Usually a higher patch layer overrides the plugin configuration, or this deployment cannot edit configuration.',
@@ -129,6 +146,23 @@ window.__ModuleLoader__.load({
       gitBashWarning: 'Note: git-bash.exe opens its own window and cannot serve as a terminal; use bin\\bash.exe inside the Git installation instead.',
       configFromHost: 'These settings live in the DSH profile configuration, so every window on this host shares them.',
       shellHint: 'Environment entries layer onto the system environment; COLORTERM=truecolor is set by default and can be overridden here.',
+      appearanceTitle: 'Appearance',
+      appearanceHint: 'The palette lives in this plugin’s configuration and the font is written to DSH’s Appearance settings; both apply on Save, including terminals that are already open.',
+      paletteLabel: 'Color scheme',
+      paletteHint: 'The terminal takes only its foreground and background from the application theme, so its sixteen ANSI colors fall back to xterm’s built-in Tango palette: the same prompt looks vivid in Windows Terminal and muted here. The chosen scheme is sent into the terminal itself.',
+      paletteCampbell: 'Campbell (Windows Terminal default)',
+      paletteCampbellPowershell: 'Campbell Powershell (light)',
+      paletteOneHalfDark: 'One Half Dark',
+      paletteSolarizedDark: 'Solarized Dark',
+      paletteDracula: 'Dracula',
+      paletteNone: 'Leave unchanged (xterm built-in palette)',
+      fontLabel: 'Terminal font',
+      fontPlaceholder: 'For example JetBrains Mono; leave empty for the default font',
+      fontHint: 'Powerline arrows and branch icons show as boxes when the font lacks those glyphs. Use the same font name Windows Terminal uses; this writes Appearance → Terminal font.',
+      fontDetected: 'Found on this machine:',
+      fontUse: 'Use',
+      fontUnavailable: 'The Appearance settings are unavailable; set the font in Appearance → Terminal font instead.',
+      fontSaveFailed: 'The font was not written to the Appearance settings.',
     }
 
     /** Seeds offered by the add menu. Every value stays editable after adding. */
@@ -141,6 +175,90 @@ window.__ModuleLoader__.load({
       { key: 'nushell', label: 'presetNushell', name: 'Nushell', command: 'nu.exe', args: ['-l'] },
       { key: 'custom', label: 'presetCustom', name: '', command: '', args: [] },
     ]
+
+    /** Settings namespace of the Host theme plugin, which owns the terminal font. */
+    const THEME_ENTRY_ID = 'ui-theme'
+
+    /**
+     * ANSI palettes the Host can paint into the screen, mirrored here so the
+     * page can preview the sixteen colors before saving.
+     */
+    const PALETTE_OPTIONS = [
+      {
+        id: 'campbell',
+        label: 'paletteCampbell',
+        colors: ['#0C0C0C', '#C50F1F', '#13A10E', '#C19C00', '#0037DA', '#881798', '#3A96DD', '#CCCCCC',
+          '#767676', '#E74856', '#16C60C', '#F9F1A5', '#3B78FF', '#B4009E', '#61D6D6', '#F2F2F2'],
+      },
+      {
+        id: 'campbell-powershell',
+        label: 'paletteCampbellPowershell',
+        colors: ['#012456', '#C50F1F', '#13A10E', '#C19C00', '#0037DA', '#881798', '#3A96DD', '#CCCCCC',
+          '#767676', '#E74856', '#16C60C', '#F9F1A5', '#3B78FF', '#B4009E', '#61D6D6', '#F2F2F2'],
+      },
+      {
+        id: 'one-half-dark',
+        label: 'paletteOneHalfDark',
+        colors: ['#282C34', '#E06C75', '#98C379', '#E5C07B', '#61AFEF', '#C678DD', '#56B6C2', '#DCDFE4',
+          '#5A6374', '#E06C75', '#98C379', '#E5C07B', '#61AFEF', '#C678DD', '#56B6C2', '#DCDFE4'],
+      },
+      {
+        id: 'solarized-dark',
+        label: 'paletteSolarizedDark',
+        colors: ['#073642', '#DC322F', '#859900', '#B58900', '#268BD2', '#D33682', '#2AA198', '#EEE8D5',
+          '#002B36', '#CB4B16', '#586E75', '#657B83', '#839496', '#6C71C4', '#93A1A1', '#FDF6E3'],
+      },
+      {
+        id: 'dracula',
+        label: 'paletteDracula',
+        colors: ['#21222C', '#FF5555', '#50FA7B', '#F1FA8C', '#BD93F9', '#FF79C6', '#8BE9FD', '#F8F8F2',
+          '#6272A4', '#FF6E6E', '#69FF94', '#FFFFA5', '#D6ACFF', '#FF92DF', '#A4FFFF', '#FFFFFF'],
+      },
+      { id: 'none', label: 'paletteNone', colors: null },
+    ]
+
+    /** Well-known monospace faces, so the page can offer what this machine has. */
+    const FONT_CANDIDATES = [
+      'JetBrains Mono', 'JetBrainsMono Nerd Font', 'Cascadia Code', 'Cascadia Mono', 'CaskaydiaCove Nerd Font',
+      'Fira Code', 'FiraCode Nerd Font', 'MesloLGS NF', 'MesloLGS Nerd Font', 'Hack', 'Hack Nerd Font',
+      'Source Code Pro', 'SauceCodePro Nerd Font', 'Iosevka', 'Iosevka Nerd Font', 'Victor Mono',
+      'IBM Plex Mono', 'Roboto Mono', 'Space Mono', 'Ubuntu Mono', 'Noto Sans Mono', 'DejaVu Sans Mono',
+      'Sarasa Mono SC', 'Sarasa Term SC', '更纱黑体 SC', 'Consolas', 'Courier New',
+    ]
+
+    /** Cached result of the installed-font probe; undefined until it runs once. */
+    let detectedFonts
+
+    /**
+     * Probe which candidate faces this browser can actually render, by comparing
+     * the advance width of a sample against each generic family alone.
+     * @returns the installed candidates, in {@link FONT_CANDIDATES} order.
+     */
+    function detectFonts() {
+      if (detectedFonts !== undefined) return detectedFonts
+      detectedFonts = []
+      try {
+        const context = document.createElement('canvas').getContext('2d')
+        if (context === null) return detectedFonts
+        const sample = 'mmmmmmmmmmlli0O@'
+        const bases = ['monospace', 'serif', 'sans-serif']
+        const widths = new Map()
+        for (const base of bases) {
+          context.font = `40px ${base}`
+          widths.set(base, context.measureText(sample).width)
+        }
+        for (const face of FONT_CANDIDATES) {
+          const found = bases.some((base) => {
+            context.font = `40px "${face}", ${base}`
+            return context.measureText(sample).width !== widths.get(base)
+          })
+          if (found) detectedFonts.push(face)
+        }
+      } catch {
+        // A browser without a measurable canvas simply offers no shortcuts.
+      }
+      return detectedFonts
+    }
 
     /**
      * Split an argument line the way a shell would, honoring single and double quotes.
@@ -236,6 +354,7 @@ window.__ModuleLoader__.load({
           })),
         defaultProfileId: typeof source.defaultProfileId === 'string' ? source.defaultProfileId : '',
         includeDiscovered: source.includeDiscovered !== false,
+        palette: typeof source.palette === 'string' && source.palette !== '' ? source.palette : 'campbell',
       }
     }
 
@@ -243,9 +362,10 @@ window.__ModuleLoader__.load({
      * Project persisted values into the editor draft, which also carries the raw
      * argument and environment text so typing never fights the parser.
      * @param saved - persisted values.
+     * @param font - terminal font currently stored in the application theme.
      * @returns an editable draft.
      */
-    function draftOf(saved) {
+    function draftOf(saved, font = '') {
       return {
         profiles: saved.profiles.map(profile => ({
           ...profile,
@@ -256,6 +376,8 @@ window.__ModuleLoader__.load({
         })),
         defaultProfileId: saved.defaultProfileId,
         includeDiscovered: saved.includeDiscovered,
+        palette: saved.palette,
+        font,
       }
     }
 
@@ -276,6 +398,7 @@ window.__ModuleLoader__.load({
         })),
         defaultProfileId: draft.defaultProfileId,
         includeDiscovered: draft.includeDiscovered,
+        palette: draft.palette,
       }
     }
 
@@ -341,6 +464,11 @@ window.__ModuleLoader__.load({
 .bt-danger { color: var(--dsw-alias-state-error-primary); }
 .bt-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-label-primary-foreground); font-size: 11px; line-height: 17px; font-weight: 500; }
 .bt-status { margin: 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
+.bt-swatches { display: flex; gap: 3px; flex-wrap: wrap; }
+.bt-swatch { width: 18px; height: 12px; border-radius: 2px; box-shadow: inset 0 0 0 0.5px rgba(127, 127, 127, 0.35); }
+.bt-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bt-chip { padding: 2px 8px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: 999px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+.bt-chip:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .bt-status-ok { color: var(--dsw-alias-state-success-primary); }
 .bt-status-error { color: var(--dsw-alias-state-error-primary); }
 .bt-footNote { margin: 0; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-dimmed); }
@@ -374,11 +502,15 @@ window.__ModuleLoader__.load({
     /** State shown before the plugin instance publishes its store. */
     const INITIAL_STATE = {
       phase: 'loading',
-      saved: { profiles: [], defaultProfileId: '', includeDiscovered: true },
-      draft: { profiles: [], defaultProfileId: '', includeDiscovered: true },
+      saved: { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell' },
+      draft: { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell', font: '' },
       notice: undefined,
       error: undefined,
       saving: false,
+      /** Terminal font currently stored in the application theme. */
+      themeFont: '',
+      /** Whether the theme namespace is served and writable. */
+      themeReady: false,
     }
 
     /**
@@ -402,7 +534,7 @@ window.__ModuleLoader__.load({
       const { t, close, save, discard, mutateDraft, reload } = props
       const state = React.useSyncExternalStore(pageState.subscribe, pageState.getSnapshot)
       const draft = state.draft
-      const dirty = !sameValue(savedOf(draft), state.saved)
+      const dirty = !sameValue(savedOf(draft), state.saved) || String(draft.font ?? '') !== state.themeFont
       const valid = draft.profiles.every(profile => String(profile.command ?? '').trim() !== '')
       const defaultId = draft.profiles.some(profile => profile.id === draft.defaultProfileId && profile.enabled)
         ? draft.defaultProfileId
@@ -470,6 +602,47 @@ window.__ModuleLoader__.load({
         if (dirty) return h('p', { className: 'bt-status', role: 'status' }, t('unsaved'))
         return null
       }
+
+      const palette = PALETTE_OPTIONS.find(option => option.id === draft.palette) ?? PALETTE_OPTIONS[0]
+      const fontChoices = detectFonts().filter(face => face !== String(draft.font ?? '').trim())
+
+      const appearanceCard = () => card([
+        groupTitle(t('appearanceTitle'), t('appearanceHint')),
+        h('div', { className: 'bt-row' },
+          h('label', { className: 'bt-label', htmlFor: 'bt-palette' }, t('paletteLabel')),
+          h('select', {
+            id: 'bt-palette',
+            className: 'bt-select',
+            value: draft.palette,
+            onChange: (event) => { mutateDraft(current => ({ ...current, palette: event.currentTarget.value })) },
+          },
+          PALETTE_OPTIONS.map(option => h('option', { key: option.id, value: option.id }, t(option.label))))),
+        palette.colors !== null && h('div', { className: 'bt-swatches', 'aria-hidden': 'true' },
+          ...palette.colors.map((color, index) => h('span', { key: index, className: 'bt-swatch', style: { background: color } }))),
+        h('p', { className: 'bt-hint' }, t('paletteHint')),
+        h('div', { className: 'bt-field' },
+          h('label', { className: 'bt-fieldLabel', htmlFor: 'bt-font' }, t('fontLabel')),
+          h('input', {
+            id: 'bt-font',
+            className: 'bt-input bt-mono',
+            value: draft.font,
+            placeholder: t('fontPlaceholder'),
+            disabled: !state.themeReady,
+            'aria-describedby': 'bt-font-hint',
+            onChange: (event) => { mutateDraft(current => ({ ...current, font: event.currentTarget.value })) },
+          }),
+          state.themeReady
+            ? h('p', { className: 'bt-hint', id: 'bt-font-hint' }, t('fontHint'))
+            : h('p', { className: 'bt-invalidText', id: 'bt-font-hint' }, t('fontUnavailable')),
+          state.themeReady && fontChoices.length > 0 && h('div', { className: 'bt-chips' },
+            h('span', { className: 'bt-hint' }, t('fontDetected')),
+            ...fontChoices.slice(0, 10).map(face => h('button', {
+              key: face,
+              type: 'button',
+              className: 'bt-chip',
+              onClick: () => { mutateDraft(current => ({ ...current, font: face })) },
+            }, face)))),
+      ])
 
       const profileCard = (profile, index) => h('div', {
         key: profile.id,
@@ -591,6 +764,7 @@ window.__ModuleLoader__.load({
             : h('div', { className: 'bt-body' }, ...draft.profiles.map(profileCard)),
           gitBashWarning && h('p', { className: 'bt-status bt-status-error' }, t('gitBashWarning')),
           h('p', { className: 'bt-hint' }, t('shellHint')),
+          appearanceCard(),
           h('div', { className: 'bt-actions' },
             h('button', {
               type: 'button', className: 'bt-button bt-primary', disabled: state.saving || !dirty || !valid,
@@ -641,6 +815,26 @@ window.__ModuleLoader__.load({
       }
 
       const form = ctx.configForms.get(ENTRY_ID)
+      // The application theme owns the terminal font; this page edits that one
+      // field instead of keeping a second copy the screen would never read.
+      const themeForm = ctx.configForms.get(THEME_ENTRY_ID)
+
+      /** Fold the theme namespace, which owns the terminal font, into the page state. */
+      const syncFromTheme = () => {
+        const snapshot = themeForm.getSnapshot()
+        const ready = snapshot.status === 'ready' && snapshot.value !== null && typeof snapshot.value === 'object'
+        const font = ready && typeof snapshot.value.terminalFontFamily === 'string' ? snapshot.value.terminalFontFamily : ''
+        if (state.themeReady === ready && state.themeFont === font) return
+        const untouched = String(state.draft.font ?? '') === state.themeFont
+        setState({
+          themeReady: ready,
+          themeFont: font,
+          draft: untouched ? { ...state.draft, font } : state.draft,
+        })
+      }
+
+      ctx.effect(() => themeForm.subscribe(syncFromTheme), 'better-terminal: theme subscription')
+      syncFromTheme()
 
       /** Fold the configuration form snapshot into the page state. */
       const syncFromForm = () => {
@@ -659,7 +853,7 @@ window.__ModuleLoader__.load({
         const patch = {
           phase: 'ready',
           saved,
-          draft: savedChanged && !edited ? draftOf(saved) : state.draft,
+          draft: savedChanged && !edited ? draftOf(saved, state.themeFont) : state.draft,
         }
         if (savedChanged) {
           patch.notice = undefined
@@ -706,6 +900,8 @@ window.__ModuleLoader__.load({
         }
         const enabled = value.profiles.filter(profile => profile.enabled).map(profile => profile.id)
         const defaultProfileId = enabled.includes(value.defaultProfileId) ? value.defaultProfileId : ''
+        const font = String(state.draft.font ?? '').trim()
+        const fontChanged = state.themeReady && font !== state.themeFont
         setState({ saving: true, notice: undefined, error: undefined })
         let accepted
         try {
@@ -713,6 +909,7 @@ window.__ModuleLoader__.load({
             { op: 'set', path: ['profiles'], value: value.profiles },
             { op: 'set', path: ['defaultProfileId'], value: defaultProfileId },
             { op: 'set', path: ['includeDiscovered'], value: value.includeDiscovered },
+            { op: 'set', path: ['palette'], value: value.palette },
           ], form.getSnapshot().revision)
         } catch (error) {
           setState({ saving: false, error: `${t('saveFailed')} ${error instanceof Error ? error.message : String(error)}` })
@@ -722,12 +919,32 @@ window.__ModuleLoader__.load({
           setState({ saving: false, error: t('saveConflict') })
           return
         }
+        if (fontChanged) {
+          let stored
+          try {
+            stored = await themeForm.mutate([
+              { op: 'set', path: ['terminalFontFamily'], value: font },
+            ], themeForm.getSnapshot().revision)
+          } catch (error) {
+            setState({ saving: false, notice: t('saved'), error: `${t('fontSaveFailed')} ${error instanceof Error ? error.message : String(error)}` })
+            rememberDefault(defaultProfileId)
+            return
+          }
+          if (stored !== true) {
+            setState({ saving: false, notice: t('saved'), error: t('fontSaveFailed') })
+            rememberDefault(defaultProfileId)
+            return
+          }
+          setState({ saving: false, notice: t('saved'), error: undefined, draft: { ...state.draft, font } })
+          rememberDefault(defaultProfileId)
+          return
+        }
         setState({ saving: false, notice: t('saved') })
         rememberDefault(defaultProfileId)
       }
 
       const discard = () => {
-        setState({ draft: draftOf(state.saved), notice: undefined, error: undefined })
+        setState({ draft: draftOf(state.saved, state.themeFont), notice: undefined, error: undefined })
       }
 
       const reload = () => {
