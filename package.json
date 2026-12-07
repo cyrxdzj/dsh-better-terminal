@@ -1,9 +1,18 @@
 {
   "name": "dsh-better-terminal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Configured terminals for the DSH sidebar: launch any shell (PowerShell, cmd, Git Bash, WSL, …) with its own command, arguments and environment, and choose the default one.",
+  "license": "Apache-2.0",
+  "description": "DSH sidebar terminals: named profiles with their own command, arguments and environment, a default terminal, plus the ANSI palette and terminal font the screen renders with.",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cyrxdzj/dsh-better-terminal.git"
+  },
+  "homepage": "https://github.com/cyrxdzj/dsh-better-terminal#readme",
+  "bugs": {
+    "url": "https://github.com/cyrxdzj/dsh-better-terminal/issues"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -17,7 +26,8 @@
     "locale/*.json",
     "icon.svg",
     "README.md"
-  ],  "icon": "./icon.svg",
+  ],
+  "icon": "./icon.svg",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
