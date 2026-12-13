@@ -114,6 +114,27 @@ assert.ok(isVolatile(empty), 'resolved config must be a volatile reference')
 const emptyValue = empty.get()
 assert.deepEqual(emptyValue, { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell' })
 
+// 2b. Harness 0.3.0 projects the browser-synced Config by walking the top-level
+//     `dict` of the live schema (`hasSyncedFields`), and a missing one throws
+//     inside the shared projection service for every plugin. Each field must be
+//     a volatile node that serializes back to an envelope ref.
+assert.equal(Config.type, 'object')
+assert.ok(Config.dict !== undefined && typeof Config.dict === 'object', 'Config must declare its top-level fields')
+assert.deepEqual(Object.keys(Config.dict).sort(), ['defaultProfileId', 'includeDiscovered', 'palette', 'profiles'])
+const envelopeRefs = Config.toJSON().refs
+for (const [key, node] of Object.entries(Config.dict)) {
+  assert.equal(node.meta.volatile, true, `field ${key} must be a volatile node`)
+  const envelope = node.toJSON()
+  assert.ok(Number.isInteger(envelope.uid), `field ${key} must name an envelope ref`)
+  assert.ok(envelope.refs[envelope.uid] !== undefined, `field ${key} must resolve inside the envelope`)
+  assert.deepEqual(envelope.refs[envelope.uid], envelopeRefs[envelope.uid], `field ${key} must point at its own ref`)
+}
+// @deepseek-ai/dsh-client-modules/src/config-projection.ts, verbatim.
+function topFields(node) {
+  return node.type === 'object' ? Object.entries(node.dict ?? {}) : []
+}
+assert.ok(topFields(Config).some(([, node]) => node.meta.volatile === true), 'hasSyncedFields must not throw and must find a field')
+
 // 3. A populated candidate keeps every field, and unknown fields are dropped.
 const raw = {
   profiles: [

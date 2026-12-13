@@ -19,7 +19,7 @@ DSH 自带的终端只会打开执行环境自己报告的那个 shell：启动�
 
 本插件是一个 DSH **bundle**，代码是纯 JS、无需构建；装进某个 profile 即可使用。
 
-**要求**：带侧栏终端的 DSH（`@deepseek-ai/dsh-api-terminal-controller`）。本插件针对 `@deepseek-ai/dsh-*` **0.2.2-rc.5** 的内部结构开发和测试。
+**要求**：带侧栏终端的 DSH（`@deepseek-ai/dsh-api-terminal-controller`）。本插件针对 `@deepseek-ai/dsh-*` **0.2.2-rc.5** 与 **0.3.0-rc.1** 的内部结构开发和测试。
 
 ### 方式一：从 GitHub 安装（推荐）
 
@@ -151,6 +151,11 @@ Typert Gateway 每次调用都按方法名在实例上取实现，所以浏览�
 
 `TerminalController.prototype.{shells,userLaunch,terminal}`、`BrowserTerminal.prototype.attach`，以及实例上的 `owners`、`followers`、`sequence`、`broadcast()`、`advance()`。
 
+另有两条与 0.3.0 有关的约束：
+
+- `@deepseek-ai/dsh-client-modules` 的 `hasSyncedFields()` 会遍历 `Config` 对象的顶层 `dict`，缺了会抛 `client-modules: object schema has no dict`，而这个调用在配置投影服务里没有兜住，会连累**所有**插件。手写 `Config` 因此声明了 `dict`，每个字段是一个 volatile 节点（`configField()`），只用于该投影，不参与校验。
+- 终端控制器的 `terminal()` 查找仍是私有方法；0.3.0 给它新增了邻居（`handBack()`），但本插件依赖的 `attach()` 形态未变。
+
 ## 许可
 
 [Apache License 2.0](LICENSE)，许可文本取自 GitHub Licenses API。
@@ -165,4 +170,4 @@ The shipped terminal derives a shell's arguments from its file name, cannot atta
 
 **Install** it into a DSH profile through the plugin manager with the spec `github:cyrxdzj/dsh-better-terminal` (or `link:` a local checkout). Everything lives in **Settings → Terminal**; a full DSH restart is required after install or after upgrading the Host half.
 
-Written against `@deepseek-ai/dsh-*` 0.2.2-rc.5 internals. Run `.\test\run.ps1` for the suites. Licensed under Apache-2.0.
+Written against `@deepseek-ai/dsh-*` 0.2.2-rc.5 and 0.3.0-rc.1 internals. Run `.\test\run.ps1` for the suites. Licensed under Apache-2.0.

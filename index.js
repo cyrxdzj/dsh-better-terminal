@@ -217,12 +217,35 @@ function normalizeConfig(raw) {
 }
 
 /**
+ * One top-level field of the config envelope, as a schema node.
+ *
+ * Harness 0.3.0 projects a plugin's browser-synced Config from the live schema:
+ * `hasSyncedFields` walks the `dict` of an object node and throws
+ * `object schema has no dict` when it is missing, which took the whole
+ * projection service down for every plugin. This hand-written schema has no
+ * schemastery nodes, so each field is declared here as a volatile node that
+ * serializes back to the envelope ref it names.
+ * @param uid - envelope ref id of the field's schema.
+ * @returns the field node.
+ */
+function configField(uid) {
+  return {
+    meta: { volatile: true },
+    toJSON() {
+      return { uid, refs: CONFIG_JSON.refs }
+    },
+  }
+}
+
+/**
  * Configuration schema of this plugin.
  *
  * `validate` is the Standard Schema entry Cordis resolves plugin config with;
  * `toJSON` is the serialized schemastery envelope the settings projection and
- * the browser rehydrate. The reference is volatile as a whole, so the loader
- * commits a save in place instead of restarting the plugin.
+ * the browser rehydrate. `dict` describes the top-level fields for the
+ * browser-synced projection only; it carries no validation of its own. The
+ * whole reference is volatile, so the loader commits a save in place instead of
+ * restarting the plugin.
  */
 export const Config = {
   '~standard': {
@@ -238,6 +261,12 @@ export const Config = {
   },
   meta: { default: {}, volatile: true },
   type: 'object',
+  dict: {
+    profiles: configField(17),
+    defaultProfileId: configField(19),
+    includeDiscovered: configField(21),
+    palette: configField(24),
+  },
   /**
    * Serialize this schema, as schemastery's own schemas do.
    * @returns a detached envelope the settings projection can rehydrate.
