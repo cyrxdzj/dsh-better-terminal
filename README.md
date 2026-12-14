@@ -2,9 +2,9 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-一个 **DSH（DeepSeek Harness）插件**，给右侧栏终端补上它缺的那部分配置：**多个终端、默认终端，以及终端实际渲染出来的配色与字体**。
+一个 **DSH（DeepSeek Harness）插件**，给右侧栏终端补上它缺的那部分配置：**多个终端、默认终端、终端实际渲染出来的配色与字体**，以及 AI Agent 自己使用的 **LLM 终端**（PowerShell 可执行文件与输出编码）。
 
-DSH 自带的终端只会打开执行环境自己报告的那个 shell：启动参数由可执行文件名推导出来，没法加环境变量，也没法改观感。这个插件保留那套行为，把缺的补上。装好后，所有配置都在 **设置 → 终端**。
+DSH 自带的终端只会打开执行环境自己报告的那个 shell：启动参数由可执行文件名推导出来，没法加环境变量，也没法改观感。这个插件保留那套行为，把缺的补上。右侧栏终端与 AI Agent 的 `pwsh` 工具是两套环境，插件分别配置它们。装好后，所有配置都在 **设置 → 终端**。
 
 ## 功能
 
@@ -13,6 +13,7 @@ DSH 自带的终端只会打开执行环境自己报告的那个 shell：启动�
 - **默认终端**：点「新建终端」直接用它；在 shell 菜单里另选一个，会改变下一次的选择（沿用 DSH 自己的记忆行为）。
 - **真实终端**：每个配置项都开一个真正的 PTY 标签，`TERM=xterm-256color`，并默认注入 `COLORTERM=truecolor`（可被覆盖），所以全屏 TUI、256 色和 24 位色都正常。
 - **终端外观**：6 种 ANSI 配色方案（Campbell、Campbell Powershell、One Half Dark、Solarized Dark、Dracula、不修改），以及终端字体。
+- **LLM 终端**：单独配置 AI Agent 的 `pwsh` 工具使用的 PowerShell 可执行文件（`pwsh.exe` / `powershell.exe` 等，留空自动），以及输出编码（UTF-8 推荐、GBK·CP936、GB18030）。UTF-8 下额外给 Python 等原生程序注入 `PYTHONIOENCODING=utf-8` / `PYTHONUTF8=1`；GBK / GB18030 下改写 PowerShell 输出编码并按字节真实解码，跨 chunk 的半字符也不会乱码。保存后下一条 LLM 命令生效，不影响右侧栏终端。
 - **零配置即原生**：不配置任何终端时，菜单和外观与 DSH 原生完全一致。
 
 ## 安装
@@ -87,10 +88,24 @@ Host 半段（`index.js`）是进程内的原型补丁，模块在进程内有 E
 | 设为默认 | 决定「新建终端」直接打开哪个 |
 | 配色方案 | 写进终端屏幕的 16 个 ANSI 颜色 |
 | 终端字体 | 直接写入 DSH 的「外观 → 终端字体」（`ui-theme.terminalFontFamily`），不在插件里存第二份 |
+| LLM 终端位置 | AI Agent 的 `pwsh` 工具使用的 PowerShell 可执行文件（如 `pwsh.exe`、`powershell.exe`）；留空沿用 DSH 自动选择 |
+| LLM 终端输出编码 | `UTF-8`（默认，推荐）、`GBK`（CP936）、`GB18030`；只作用于 AI Agent 的命令输出 |
 
 保存会写进 profile 的 `cordis.patch.yml`，同一 Host 上的所有窗口共享；配置项都是 volatile 字段，保存后不重启插件即可生效。
 
 内置的添加预设：PowerShell 7、Windows PowerShell、命令提示符、Git Bash、WSL、Nushell、自定义。
+
+## LLM 终端（AI Agent 的 `pwsh` 工具）
+
+DSH 里有两个终端环境：右侧栏终端走终端控制器的 PTY，由上面的终端列表配置；AI Agent 的 `pwsh` 工具走 `ctx.shell`（当前 profile 是 `dsh-pwsh-sandbox`，底层 `dsh-pwsh-local`）和 `ctx.subprocess`。本插件只配置后者，两套互不影响。
+
+**终端位置。** 填写的可执行文件会替换 `ctx.shell.program.executable`（保留 `pwsh` 方言）；DSH 仍按 `-NoLogo -NoProfile -NonInteractive -Command` 启动它。sandbox 的 confine 路径通过 `this.argv()` 取 argv，所以同样生效。留空时完全沿用 DSH 的自动选择（当前环境通常是 Windows PowerShell 5.1）。
+
+**输出编码。** 默认的 UTF-8 保留 DSH 原生 UTF-8 解码路径，并只给未显式设置的环境补上 `PYTHONIOENCODING=utf-8` 与 `PYTHONUTF8=1` —— 这修掉了 `python` 等原生程序按系统代码页（中文 Windows 是 GBK）输出、被 DSH 当成 UTF-8 解码而乱码的问题。选 GBK（936）或 GB18030（54936）时，PowerShell 的 `[Console]::OutputEncoding` / `$OutputEncoding` 前导语句（preamble）会换成对应代码页，Python 的 `PYTHONIOENCODING` 也随之对齐；同时插件包装 `ctx.subprocess.spawn`，按 `handle.collected` 里 `reader.snapshot()` 的原始字节用 `TextDecoder` 真实解码 stdout/stderr。增量读取时，末尾不完整的多字节序列会留到下一次读取（不会返回替换字符或丢字），`handle.done` 结束后再完整解码。
+
+内部通过 `shell.resolve()` 往 spec 环境注入一个编码标记；`subprocess.spawn` 包装读到后，会在真正 spawn 之前把它从 env 里移除，子进程看不到它。配置在每条命令上重新读取，保存后下一条命令生效；插件卸载或 shell / subprocess 服务释放时会还原所有覆盖（`program`、`argv`、`resolve`、`spawn`）。shell / subprocess 晚挂载也能工作。
+
+**限制。** 只面向 PowerShell 系（`pwsh` 方言）；如果挂载的是 bash 执行器，终端位置与编码设置会被安全忽略，不会破坏 bash 命令。非 UTF-8 解码依赖 reader 的 `snapshot()`；没有 `snapshot()` 的替代实现回退到 DSH 原生 UTF-8 解码。GBK / GB18030 依赖 `[System.Text.Encoding]::GetEncoding()` 在目标 PowerShell 中可用（Windows PowerShell 5.1 与 PowerShell 7 均支持）。`spillPath` 指向的原始文件仍是所选编码的字节；直接通过 `ctx.subprocess.spawn` 发起的非 shell 进程不会被解码。
 
 ## 为什么需要「终端外观」
 
@@ -133,23 +148,27 @@ Typert Gateway 每次调用都按方法名在实例上取实现，所以浏览�
 - 配色对同一 Host 上的**所有**侧栏终端生效，包括 agent 自己打开的终端。
 - 配置的路径是合成身份（`bt:<id>`），不指向真实文件，不要把它当可执行文件填到别处。
 - 启动命令解析不到时，终端仍会出现在菜单里，点击后在标签页里报出**带名字的错误**，而不是静默换成别的 shell。
+- LLM 终端设置只作用于 PowerShell 方言的 `ctx.shell`；在 bash 执行器上不会生效。它的 GBK / GB18030 解码依赖 `subprocess` reader 的 `snapshot()`，没有该方法的实现会回退到 DSH 原生 UTF-8 解码。
 
 ## 开发
 
 ```powershell
-# 用 harness 自带的运行时跑三套用例（可读 asar 的 node）
+# 用 harness 自带的运行时跑四套用例（可读 asar 的 node）
 .\test\run.ps1
 ```
 
-三套用例都是普通 Node ESM 脚本，用 harness 自己的运行时执行（`ELECTRON_RUN_AS_NODE=1`），因为 `test/config-contract.test.mjs` 要按绝对路径加载已安装的 `schemastery` 和 `cosmokit`，拿真实的投影代码来校验配置契约：
+四套用例都是普通 Node ESM 脚本，用 harness 自己的运行时执行（`ELECTRON_RUN_AS_NODE=1`），因为 `test/config-contract.test.mjs` 要按绝对路径加载已安装的 `schemastery` 和 `cosmokit`，拿真实的投影代码来校验配置契约：
 
 - `test/host-patch.test.mjs` —— 控制器补丁：菜单组成、启动、实时保存、身份冲突、调色板下发与重绘、卸载还原、**服务晚于插件挂载**的冷启动顺序。
+- `test/llm-terminal.test.mjs` —— LLM 终端：终端位置覆盖、sandbox confine 路径、UTF-8 环境注入、GBK / GB18030 跨 chunk 字节解码、内部标记不泄漏、实时保存、卸载还原、服务晚挂载与非 PowerShell 降级。
 - `test/config-contract.test.mjs` —— 手写的 `Config` 对 Cordis 解析路径、设置投影和浏览器重新水合的行为。
 - `test/client-page.test.mjs` —— 设置页：各阶段渲染、预设插入、保存载荷、放弃更改、配色与字体编辑、中英字典键一致。
 
 补丁依赖下面这些内部成员，DSH 升级后如果菜单或配色失效，先对照检查它们：
 
 `TerminalController.prototype.{shells,userLaunch,terminal}`、`BrowserTerminal.prototype.attach`，以及实例上的 `owners`、`followers`、`sequence`、`broadcast()`、`advance()`。
+
+LLM 终端补丁（`lib/llm-terminal.js`）依赖 `ctx.shell`（`PwshLocalExecutor` / `SandboxPwshExecutor`）实例上的 `program`、`argv`、`resolve`，`ctx.subprocess` 实例上的 `spawn`，collect reader 的 `snapshot()`，以及 Cordis 服务代理上的 `Symbol.for('cordis.original')`；它通过 `ctx.inject(['shell', 'subprocess'], …)` 等待服务并支持晚挂载。
 
 另有两条与 0.3.0 有关的约束：
 
@@ -164,9 +183,11 @@ Typert Gateway 每次调用都按方法名在实例上取实现，所以浏览�
 
 ## English summary
 
-A **DSH (DeepSeek Harness) plugin** — not a standalone app. It extends the sidebar terminal with named profiles (command, arguments, environment), a default terminal, and the ANSI palette and font the screen actually renders with.
+A **DSH (DeepSeek Harness) plugin** — not a standalone app. It extends the sidebar terminal with named profiles (command, arguments, environment), a default terminal, and the ANSI palette and font the screen actually renders with; it also configures the separate **LLM terminal** the AI agent's own `pwsh` tool runs through.
 
 The shipped terminal derives a shell's arguments from its file name, cannot attach environment variables, and leaves the sixteen ANSI colors to xterm.js' built-in Tango palette — so the same prompt looks muted next to Windows Terminal's Campbell. This plugin extends the mounted terminal controller in place: `shells()` reports the configured profiles, `userLaunch()` starts them, and the attach path sends the chosen palette as OSC 4 output. The terminal font is not duplicated — the settings page edits DSH's own `ui-theme` setting.
+
+The AI agent's shell is a different seam (`ctx.shell` over `ctx.subprocess`, normally `dsh-pwsh-sandbox` over `dsh-pwsh-local`), so it has its own settings: **LLM terminal location** replaces `shell.program.executable` while keeping the `pwsh` dialect and DSH's `-NoLogo -NoProfile -NonInteractive -Command` launch (the sandbox confine path uses `this.argv()`, so it follows); **output encoding** stays UTF-8, keeping DSH's native decoder and adding `PYTHONIOENCODING=utf-8` / `PYTHONUTF8=1` defaults so Python and other native programs emit UTF-8 instead of the system code page, or switches PowerShell to GBK (code page 936) / GB18030 (54936) and decodes collected stdout/stderr from `snapshot()` bytes with `TextDecoder`, holding incomplete multibyte tails across incremental reads until `handle.done` settles. Config is read per command, so a save applies to the next command, and all overrides (`program`/`argv`/`resolve`/`spawn`) are restored on unload. This half targets Windows PowerShell; on a bash dialect shell the settings are safely ignored.
 
 **Install** it into a DSH profile through the plugin manager with the spec `github:cyrxdzj/dsh-better-terminal` (or `link:` a local checkout). Everything lives in **Settings → Terminal**; a full DSH restart is required after install or after upgrading the Host half.
 

@@ -55,6 +55,8 @@ const formState = {
   writable: true,
 }
 const listeners = new Set()
+/** Operations of the most recent configuration-form mutation. */
+let lastFormOps = []
 
 /** Publish an out-of-band form change, as the settings mirror does. */
 function notify() {
@@ -68,6 +70,7 @@ const form = {
     return () => { listeners.delete(listener) }
   },
   async mutate(ops) {
+    lastFormOps = ops
     const next = { ...(formState.value ?? {}) }
     for (const op of ops) if (op.op === 'set') next[op.path[0]] = op.value
     formState.value = next
@@ -316,7 +319,58 @@ assert.equal(themeState.value.terminalFontFamily, 'JetBrains Mono')
 assert.equal(formState.value.palette, 'dracula')
 assert.match(textOf(render()), /已保存/)
 
-// 16. Every emitted element carries a tag or component plus an options object.
+// 16. The LLM terminal card renders the command input and the encoding options.
+tree = render()
+assert.match(textOf(tree), /LLM 终端/)
+const llmCommandInput = find(tree, node => node.type === 'input' && node.props.id === 'bt-llm-command')[0]
+assert.ok(llmCommandInput !== undefined, 'the LLM terminal location input must render')
+assert.equal(llmCommandInput.props.value, '')
+assert.match(String(llmCommandInput.props.placeholder), /pwsh\.exe/)
+const llmEncodingSelect = find(tree, node => node.type === 'select' && node.props.id === 'bt-llm-encoding')[0]
+assert.ok(llmEncodingSelect !== undefined, 'the LLM output encoding selector must render')
+assert.equal(llmEncodingSelect.props.value, 'utf-8')
+assert.deepEqual(
+  find(llmEncodingSelect, node => node.type === 'option').map(option => option.props.value),
+  ['utf-8', 'gbk', 'gb18030'],
+)
+assert.match(textOf(llmEncodingSelect), /UTF-8（推荐）/)
+assert.match(textOf(llmEncodingSelect), /GBK（CP936）/)
+assert.match(textOf(llmEncodingSelect), /GB18030/)
+assert.match(textOf(tree), /下一条 LLM 命令生效/)
+
+// 17. Editing the LLM terminal fields marks the page dirty and saves them with
+//     this plugin's configuration, trimming the command like the Host does.
+llmCommandInput.props.onChange({ currentTarget: { value: '  powershell.exe  ' } })
+llmEncodingSelect.props.onChange({ currentTarget: { value: 'gbk' } })
+assert.match(textOf(render()), /有未保存的更改/)
+await face.save()
+assert.equal(formState.value.llmTerminalCommand, 'powershell.exe')
+assert.equal(formState.value.llmTerminalEncoding, 'gbk')
+assert.ok(lastFormOps.some(op => op.op === 'set' && op.path[0] === 'llmTerminalCommand' && op.value === 'powershell.exe'))
+assert.ok(lastFormOps.some(op => op.op === 'set' && op.path[0] === 'llmTerminalEncoding' && op.value === 'gbk'))
+assert.match(textOf(render()), /已保存/)
+
+// 18. Discard restores the saved LLM terminal values.
+find(render(), node => node.type === 'select' && node.props.id === 'bt-llm-encoding')[0]
+  .props.onChange({ currentTarget: { value: 'gb18030' } })
+assert.match(textOf(render()), /有未保存的更改/)
+find(render(), node => node.type === 'button' && textOf(node) === '放弃更改')[0].props.onClick()
+tree = render()
+assert.equal(find(tree, node => node.type === 'select' && node.props.id === 'bt-llm-encoding')[0].props.value, 'gbk')
+assert.equal(find(tree, node => node.type === 'input' && node.props.id === 'bt-llm-command')[0].props.value, 'powershell.exe')
+
+// 19. A configuration change from another window updates the LLM terminal
+//     fields, and an unknown stored encoding falls back to UTF-8.
+formState.value = { ...formState.value, llmTerminalCommand: 'pwsh.exe', llmTerminalEncoding: 'gb18030' }
+notify()
+tree = render()
+assert.equal(find(tree, node => node.type === 'input' && node.props.id === 'bt-llm-command')[0].props.value, 'pwsh.exe')
+assert.equal(find(tree, node => node.type === 'select' && node.props.id === 'bt-llm-encoding')[0].props.value, 'gb18030')
+formState.value = { ...formState.value, llmTerminalEncoding: 'nope' }
+notify()
+assert.equal(find(render(), node => node.type === 'select' && node.props.id === 'bt-llm-encoding')[0].props.value, 'utf-8')
+
+// 20. Every emitted element carries a tag or component plus an options object.
 for (const element of elements) {
   assert.ok(typeof element.type === 'string' || typeof element.type === 'function')
   assert.ok(element.props !== null && typeof element.props === 'object')

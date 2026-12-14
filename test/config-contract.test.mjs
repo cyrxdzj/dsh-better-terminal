@@ -112,7 +112,14 @@ assert.equal(Config['~standard'].version, 1)
 const empty = resolveConfig({ Config }, {})
 assert.ok(isVolatile(empty), 'resolved config must be a volatile reference')
 const emptyValue = empty.get()
-assert.deepEqual(emptyValue, { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell' })
+assert.deepEqual(emptyValue, {
+  profiles: [],
+  defaultProfileId: '',
+  includeDiscovered: true,
+  palette: 'campbell',
+  llmTerminalCommand: '',
+  llmTerminalEncoding: 'utf-8',
+})
 
 // 2b. Harness 0.3.0 projects the browser-synced Config by walking the top-level
 //     `dict` of the live schema (`hasSyncedFields`), and a missing one throws
@@ -120,7 +127,9 @@ assert.deepEqual(emptyValue, { profiles: [], defaultProfileId: '', includeDiscov
 //     a volatile node that serializes back to an envelope ref.
 assert.equal(Config.type, 'object')
 assert.ok(Config.dict !== undefined && typeof Config.dict === 'object', 'Config must declare its top-level fields')
-assert.deepEqual(Object.keys(Config.dict).sort(), ['defaultProfileId', 'includeDiscovered', 'palette', 'profiles'])
+assert.deepEqual(Object.keys(Config.dict).sort(), [
+  'defaultProfileId', 'includeDiscovered', 'llmTerminalCommand', 'llmTerminalEncoding', 'palette', 'profiles',
+])
 const envelopeRefs = Config.toJSON().refs
 for (const [key, node] of Object.entries(Config.dict)) {
   assert.equal(node.meta.volatile, true, `field ${key} must be a volatile node`)
@@ -146,6 +155,8 @@ const raw = {
   includeDiscovered: false,
   unknown: 'dropped',
   palette: 'dracula',
+  llmTerminalCommand: 'powershell.exe',
+  llmTerminalEncoding: 'gbk',
 }
 const resolved = resolveConfig({ Config }, raw)
 assert.deepEqual(resolved.get(), {
@@ -157,12 +168,23 @@ assert.deepEqual(resolved.get(), {
   defaultProfileId: 'pwsh7',
   includeDiscovered: false,
   palette: 'dracula',
+  llmTerminalCommand: 'powershell.exe',
+  llmTerminalEncoding: 'gbk',
 })
 
 // 3b. An unknown palette name falls back to the default instead of failing.
 assert.equal(resolveConfig({ Config }, { palette: 'nope' }).get().palette, 'campbell')
 assert.equal(resolveConfig({ Config }, { palette: 'none' }).get().palette, 'none')
 assert.equal(resolveConfig({ Config }, { palette: 'solarized-dark' }).get().palette, 'solarized-dark')
+
+// 3c. The LLM terminal fields normalize the same way: canonical encoding ids,
+//     an unknown encoding falls back to UTF-8, and the location is trimmed.
+assert.equal(resolveConfig({ Config }, { llmTerminalEncoding: 'nope' }).get().llmTerminalEncoding, 'utf-8')
+assert.equal(resolveConfig({ Config }, { llmTerminalEncoding: 'UTF-8' }).get().llmTerminalEncoding, 'utf-8')
+assert.equal(resolveConfig({ Config }, { llmTerminalEncoding: 'GBK' }).get().llmTerminalEncoding, 'gbk')
+assert.equal(resolveConfig({ Config }, { llmTerminalEncoding: 'gb18030' }).get().llmTerminalEncoding, 'gb18030')
+assert.equal(resolveConfig({ Config }, { llmTerminalCommand: '  pwsh.exe  ' }).get().llmTerminalCommand, 'pwsh.exe')
+assert.equal(resolveConfig({ Config }, { llmTerminalCommand: 42 }).get().llmTerminalCommand, '')
 
 // 4. The settings projection sees one editable form and projects our value.
 const form = volatileForm(Config)

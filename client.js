@@ -2,10 +2,11 @@
  * Browser half of dsh-better-terminal.
  *
  * Registers one page in the Settings panel ("终端" / "Terminal") that edits the
- * terminal profiles the Host half launches. The page is a plain slot
- * contribution: it renders its own controls against the host theme tokens and
- * persists through the shared configuration forms service, so a save lands in
- * the profile's patch and takes effect on the next new terminal.
+ * terminal profiles the Host half launches and the separate LLM terminal the
+ * AI agent's `pwsh` tool runs through. The page is a plain slot contribution:
+ * it renders its own controls against the host theme tokens and persists
+ * through the shared configuration forms service, so a save lands in the
+ * profile's patch and takes effect on the next new terminal or LLM command.
  */
 
 window.__ModuleLoader__.load({
@@ -27,7 +28,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '终端',
       title: '终端',
-      intro: '自定义「新建终端」可以启动的终端：启动命令、启动参数与环境变量，指定默认终端，并调整终端的配色与字体。没有配置任何终端时，菜单保持 DSH 自动发现的 shell。',
+      intro: '自定义「新建终端」可以启动的终端：启动命令、启动参数与环境变量，指定默认终端，并调整终端的配色与字体；还可以单独配置 AI Agent 自己使用的 LLM 终端。没有配置任何终端时，菜单保持 DSH 自动发现的 shell。',
       loading: '正在读取终端配置…',
       unavailable: '终端配置暂时不可用。',
       unavailableHint: '通常是因为上层 patch 覆盖了插件配置，或该部署没有启用配置编辑。',
@@ -59,7 +60,7 @@ window.__ModuleLoader__.load({
       save: '保存',
       saving: '正在保存…',
       discard: '放弃更改',
-      saved: '已保存，新建终端时生效。',
+      saved: '已保存，下一条新建终端或 LLM 命令生效。',
       saveFailed: '保存失败。',
       saveConflict: '配置已被其他窗口修改，已重新读取，请确认后再保存。',
       commandRequired: '「启动命令」不能为空。',
@@ -92,13 +93,24 @@ window.__ModuleLoader__.load({
       fontUse: '使用',
       fontUnavailable: '读不到「外观」设置，请到「外观 → 终端字体」里修改。',
       fontSaveFailed: '字体没有写入「外观」设置。',
+      llmTitle: 'LLM 终端',
+      llmHint: '以下设置只影响 AI Agent 通过 pwsh 工具执行命令时使用的终端环境，与右侧栏终端互不影响。保存后，下一条 LLM 命令生效。',
+      llmCommandLabel: '终端位置',
+      llmCommandPlaceholder: '可执行文件路径或 PATH 命令，例如 pwsh.exe / powershell.exe；留空自动',
+      llmCommandHint: '请填写 PowerShell 可执行文件（pwsh.exe、powershell.exe 等）；DSH 仍按 -NoLogo -NoProfile -NonInteractive -Command 启动。留空沿用 DSH 的自动选择（通常解析到 Windows PowerShell 5.1）。',
+      llmEncodingLabel: '输出编码',
+      llmEncodingHint: 'UTF-8 保留 DSH 原生解码，并让 Python 等原生程序以 UTF-8 输出；GBK / GB18030 会改写 PowerShell 的输出编码并按字节解码，适合输出 GBK 的旧式工具。',
+      llmEncodingUtf8: 'UTF-8（推荐）',
+      llmEncodingGbk: 'GBK（CP936）',
+      llmEncodingGb18030: 'GB18030',
+      llmScopeNote: '此功能主要面向 Windows PowerShell；如果当前 shell 不是 PowerShell 方言，设置会被安全忽略。',
     }
 
     /** English dictionary; must carry every key of {@link zh}. */
     const en = {
       nav: 'Terminal',
       title: 'Terminal',
-      intro: 'Choose what "New terminal" can launch — command, arguments and environment — which terminal is the default, and how the terminal looks. With no profiles configured the menu keeps the shells DSH discovers.',
+      intro: 'Choose what "New terminal" can launch — command, arguments and environment — which terminal is the default, and how the terminal looks; you can also configure the separate LLM terminal the AI agent itself uses. With no profiles configured the menu keeps the shells DSH discovers.',
       loading: 'Reading terminal configuration…',
       unavailable: 'Terminal configuration is unavailable.',
       unavailableHint: 'Usually a higher patch layer overrides the plugin configuration, or this deployment cannot edit configuration.',
@@ -130,7 +142,7 @@ window.__ModuleLoader__.load({
       save: 'Save',
       saving: 'Saving…',
       discard: 'Discard',
-      saved: 'Saved. The next terminal uses it.',
+      saved: 'Saved. The next terminal or LLM command uses it.',
       saveFailed: 'Saving failed.',
       saveConflict: 'Another window changed this configuration. It was reloaded; check it and save again.',
       commandRequired: 'The command must not be empty.',
@@ -163,6 +175,17 @@ window.__ModuleLoader__.load({
       fontUse: 'Use',
       fontUnavailable: 'The Appearance settings are unavailable; set the font in Appearance → Terminal font instead.',
       fontSaveFailed: 'The font was not written to the Appearance settings.',
+      llmTitle: 'LLM terminal',
+      llmHint: 'These settings affect only the terminal environment the AI agent uses for its pwsh tool; sidebar terminals are untouched. A save takes effect on the next LLM command.',
+      llmCommandLabel: 'Terminal location',
+      llmCommandPlaceholder: 'Executable path or a command on PATH, e.g. pwsh.exe / powershell.exe; leave empty for automatic',
+      llmCommandHint: 'Enter a PowerShell executable (pwsh.exe, powershell.exe, …); DSH still launches it as -NoLogo -NoProfile -NonInteractive -Command. Leave empty to keep DSH’s automatic choice (usually Windows PowerShell 5.1).',
+      llmEncodingLabel: 'Output encoding',
+      llmEncodingHint: 'UTF-8 keeps DSH’s native decoding and makes Python and other native programs emit UTF-8; GBK / GB18030 rewrite PowerShell’s output encoding and decode the stream byte-by-byte, for older tools that print GBK.',
+      llmEncodingUtf8: 'UTF-8 (recommended)',
+      llmEncodingGbk: 'GBK (CP936)',
+      llmEncodingGb18030: 'GB18030',
+      llmScopeNote: 'This feature targets Windows PowerShell; if the mounted shell is not a PowerShell dialect the settings are safely ignored.',
     }
 
     /** Seeds offered by the add menu. Every value stays editable after adding. */
@@ -178,6 +201,23 @@ window.__ModuleLoader__.load({
 
     /** Settings namespace of the Host theme plugin, which owns the terminal font. */
     const THEME_ENTRY_ID = 'ui-theme'
+
+    /** Output encodings offered for the AI agent's own terminal, in settings order. */
+    const LLM_ENCODING_OPTIONS = [
+      { id: 'utf-8', label: 'llmEncodingUtf8' },
+      { id: 'gbk', label: 'llmEncodingGbk' },
+      { id: 'gb18030', label: 'llmEncodingGb18030' },
+    ]
+
+    /**
+     * Normalize an output-encoding value, matching the Host's fallback.
+     * @param value - candidate value.
+     * @returns one of {@link LLM_ENCODING_OPTIONS}' ids.
+     */
+    function encodingId(value) {
+      const id = typeof value === 'string' ? value.trim().toLowerCase() : ''
+      return LLM_ENCODING_OPTIONS.some(option => option.id === id) ? id : 'utf-8'
+    }
 
     /**
      * ANSI palettes the Host can paint into the screen, mirrored here so the
@@ -355,6 +395,8 @@ window.__ModuleLoader__.load({
         defaultProfileId: typeof source.defaultProfileId === 'string' ? source.defaultProfileId : '',
         includeDiscovered: source.includeDiscovered !== false,
         palette: typeof source.palette === 'string' && source.palette !== '' ? source.palette : 'campbell',
+        llmTerminalCommand: typeof source.llmTerminalCommand === 'string' ? source.llmTerminalCommand.trim() : '',
+        llmTerminalEncoding: encodingId(source.llmTerminalEncoding),
       }
     }
 
@@ -377,6 +419,8 @@ window.__ModuleLoader__.load({
         defaultProfileId: saved.defaultProfileId,
         includeDiscovered: saved.includeDiscovered,
         palette: saved.palette,
+        llmTerminalCommand: saved.llmTerminalCommand,
+        llmTerminalEncoding: saved.llmTerminalEncoding,
         font,
       }
     }
@@ -399,6 +443,8 @@ window.__ModuleLoader__.load({
         defaultProfileId: draft.defaultProfileId,
         includeDiscovered: draft.includeDiscovered,
         palette: draft.palette,
+        llmTerminalCommand: String(draft.llmTerminalCommand ?? '').trim(),
+        llmTerminalEncoding: encodingId(draft.llmTerminalEncoding),
       }
     }
 
@@ -502,8 +548,8 @@ window.__ModuleLoader__.load({
     /** State shown before the plugin instance publishes its store. */
     const INITIAL_STATE = {
       phase: 'loading',
-      saved: { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell' },
-      draft: { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell', font: '' },
+      saved: { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell', llmTerminalCommand: '', llmTerminalEncoding: 'utf-8' },
+      draft: { profiles: [], defaultProfileId: '', includeDiscovered: true, palette: 'campbell', llmTerminalCommand: '', llmTerminalEncoding: 'utf-8', font: '' },
       notice: undefined,
       error: undefined,
       saving: false,
@@ -644,6 +690,32 @@ window.__ModuleLoader__.load({
             }, face)))),
       ])
 
+      const llmTerminalCard = () => card([
+        groupTitle(t('llmTitle'), t('llmHint')),
+        h('div', { className: 'bt-field' },
+          h('label', { className: 'bt-fieldLabel', htmlFor: 'bt-llm-command' }, t('llmCommandLabel')),
+          h('input', {
+            id: 'bt-llm-command',
+            className: 'bt-input bt-mono',
+            value: draft.llmTerminalCommand,
+            placeholder: t('llmCommandPlaceholder'),
+            'aria-describedby': 'bt-llm-command-hint',
+            onChange: (event) => { mutateDraft(current => ({ ...current, llmTerminalCommand: event.currentTarget.value })) },
+          }),
+          h('p', { className: 'bt-hint', id: 'bt-llm-command-hint' }, t('llmCommandHint'))),
+        h('div', { className: 'bt-row' },
+          h('label', { className: 'bt-label', htmlFor: 'bt-llm-encoding' }, t('llmEncodingLabel')),
+          h('select', {
+            id: 'bt-llm-encoding',
+            className: 'bt-select',
+            value: draft.llmTerminalEncoding,
+            onChange: (event) => { mutateDraft(current => ({ ...current, llmTerminalEncoding: encodingId(event.currentTarget.value) })) },
+          },
+          LLM_ENCODING_OPTIONS.map(option => h('option', { key: option.id, value: option.id }, t(option.label))))),
+        h('p', { className: 'bt-hint' }, t('llmEncodingHint')),
+        h('p', { className: 'bt-footNote' }, t('llmScopeNote')),
+      ])
+
       const profileCard = (profile, index) => h('div', {
         key: profile.id,
         className: `bt-card bt-profile${profile.enabled ? '' : ' bt-profile-off'}`,
@@ -765,6 +837,7 @@ window.__ModuleLoader__.load({
           gitBashWarning && h('p', { className: 'bt-status bt-status-error' }, t('gitBashWarning')),
           h('p', { className: 'bt-hint' }, t('shellHint')),
           appearanceCard(),
+          llmTerminalCard(),
           h('div', { className: 'bt-actions' },
             h('button', {
               type: 'button', className: 'bt-button bt-primary', disabled: state.saving || !dirty || !valid,
@@ -910,6 +983,8 @@ window.__ModuleLoader__.load({
             { op: 'set', path: ['defaultProfileId'], value: defaultProfileId },
             { op: 'set', path: ['includeDiscovered'], value: value.includeDiscovered },
             { op: 'set', path: ['palette'], value: value.palette },
+            { op: 'set', path: ['llmTerminalCommand'], value: value.llmTerminalCommand },
+            { op: 'set', path: ['llmTerminalEncoding'], value: value.llmTerminalEncoding },
           ], form.getSnapshot().revision)
         } catch (error) {
           setState({ saving: false, error: `${t('saveFailed')} ${error instanceof Error ? error.message : String(error)}` })
