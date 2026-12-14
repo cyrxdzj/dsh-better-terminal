@@ -147,9 +147,9 @@ assert.ok(topFields(Config).some(([, node]) => node.meta.volatile === true), 'ha
 // 3. A populated candidate keeps every field, and unknown fields are dropped.
 const raw = {
   profiles: [
-    { id: 'pwsh7', name: 'PowerShell 7', command: 'pwsh.exe', args: ['-NoLogo'], env: { COLORTERM: 'truecolor' } },
-    { id: 'cmd', name: 'cmd', command: 'cmd.exe', enabled: false },
-    { id: 'bad', command: '' },
+    { id: 'pwsh7', name: 'PowerShell 7', command: 'pwsh.exe', args: ['-NoLogo'], env: { COLORTERM: 'truecolor' }, preload: 'always' },
+    { id: 'cmd', name: 'cmd', command: 'cmd.exe', enabled: false, preload: 'on-demand' },
+    { id: 'bad', command: '', preload: 'sometimes' },
   ],
   defaultProfileId: 'pwsh7',
   includeDiscovered: false,
@@ -161,9 +161,9 @@ const raw = {
 const resolved = resolveConfig({ Config }, raw)
 assert.deepEqual(resolved.get(), {
   profiles: [
-    { id: 'pwsh7', name: 'PowerShell 7', command: 'pwsh.exe', args: ['-NoLogo'], env: { COLORTERM: 'truecolor' }, enabled: true },
-    { id: 'cmd', name: 'cmd', command: 'cmd.exe', args: [], env: {}, enabled: false },
-    { id: 'bad', name: '', command: '', args: [], env: {}, enabled: true },
+    { id: 'pwsh7', name: 'PowerShell 7', command: 'pwsh.exe', args: ['-NoLogo'], env: { COLORTERM: 'truecolor' }, enabled: true, preload: 'always' },
+    { id: 'cmd', name: 'cmd', command: 'cmd.exe', args: [], env: {}, enabled: false, preload: 'on-demand' },
+    { id: 'bad', name: '', command: '', args: [], env: {}, enabled: true, preload: 'none' },
   ],
   defaultProfileId: 'pwsh7',
   includeDiscovered: false,
@@ -185,6 +185,19 @@ assert.equal(resolveConfig({ Config }, { llmTerminalEncoding: 'GBK' }).get().llm
 assert.equal(resolveConfig({ Config }, { llmTerminalEncoding: 'gb18030' }).get().llmTerminalEncoding, 'gb18030')
 assert.equal(resolveConfig({ Config }, { llmTerminalCommand: '  pwsh.exe  ' }).get().llmTerminalCommand, 'pwsh.exe')
 assert.equal(resolveConfig({ Config }, { llmTerminalCommand: 42 }).get().llmTerminalCommand, '')
+
+// 3d. Preload is a closed three-value set; old configurations normalize to none.
+for (const mode of ['none', 'on-demand', 'always']) {
+  const profile = resolveConfig({ Config }, { profiles: [{ id: 'p', name: 'P', command: 'p.exe', preload: mode }] }).get().profiles[0]
+  assert.equal(profile.preload, mode)
+}
+assert.equal(resolveConfig({ Config }, { profiles: [{ id: 'p', name: 'P', command: 'p.exe' }] }).get().profiles[0].preload, 'none')
+assert.equal(resolveConfig({ Config }, { profiles: [{ id: 'p', name: 'P', command: 'p.exe', preload: 'later' }] }).get().profiles[0].preload, 'none')
+// The serialized profile object declares the field as a ref of its own, so the
+// browser-side schema rehydrates and keeps it.
+const envelope = Config.toJSON()
+assert.equal(envelope.refs['15'].dict.preload, 25)
+assert.equal(envelope.refs['25'].meta.default, 'none')
 
 // 4. The settings projection sees one editable form and projects our value.
 const form = volatileForm(Config)

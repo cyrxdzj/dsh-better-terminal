@@ -1,9 +1,9 @@
 {
   "name": "dsh-better-terminal",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "DSH sidebar terminals: named profiles with their own command, arguments and environment, a default terminal, plus the ANSI palette and terminal font the screen renders with.",
+  "description": "DSH sidebar terminals: named profiles with their own command, arguments, environment and optional background preloading, a default terminal, the ANSI palette and terminal font the screen renders with, plus the separate LLM terminal location and output encoding for the agent's pwsh tool.",
   "type": "module",
   "repository": {
     "type": "git",
@@ -24,6 +24,7 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
+    "lib/*.js",
     "icon.svg",
     "README.md"
   ],

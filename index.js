@@ -18,26 +18,36 @@
  *   screen: the xterm instance belongs to another package and the application
  *   theme never sets the sixteen ANSI colors, so a prompt otherwise renders in
  *   xterm's built-in Tango palette.
+ * - profiles with `preload: 'on-demand'` or `preload: 'always'` keep one hidden
+ *   terminal ready per active Session. The hidden process is created through
+ *   the shipped `create()` under an internal identity; a person's `create()`
+ *   takes it over through an alias, so the browser keeps using its own
+ *   requested identity while the same PTY/process is reused. Untaken hidden
+ *   terminals stay out of `list()`/`watch()` and are reclaimed on unload.
  *
- * Both extensions are prototype methods that the Typert Gateway resolves by
+ * All extensions are prototype methods that the Typert Gateway resolves by
  * name on every call, so the browser half keeps working against the untouched
  * `terminal` Remote namespace.
  *
- * The package deliberately imports no third-party module: a plugin installed
- * from a linked checkout resolves modules from its own directory, where the
- * harness's packages are not reachable. `Config` therefore carries the same
- * contract a generated schemastery schema would: the Standard Schema
- * `validate` Cordis resolves config with, the metadata the settings projection
- * reads, and the serialized envelope the browser rehydrates. It is one live
- * reference, so a save in Settings updates this plugin's value in place instead
- * of restarting it, and the next terminal picks the new profile list up.
+ * The package imports no harness package: a plugin installed from a linked
+ * checkout resolves modules from its own directory, where the harness's
+ * packages are not reachable. It imports only its own `./lib/*.js` modules.
+ * `Config` therefore carries the same contract a generated schemastery schema
+ * would: the Standard Schema `validate` Cordis resolves config with, the
+ * metadata the settings projection reads, and the serialized envelope the
+ * browser rehydrates. It is one live reference, so a save in Settings updates
+ * this plugin's value in place instead of restarting it, and the next terminal
+ * picks the new profile list up.
  *
  * The AI agent's own shell (`ctx.shell` over `ctx.subprocess`, used by the
  * `pwsh` tool) is configured separately from the sidebar terminal; that half
- * lives in `./lib/llm-terminal.js` and is installed from `apply`.
+ * lives in `./lib/llm-terminal.js` and is installed from `apply`. Sidebar
+ * preloading lives in `./lib/preload.js` and is wired into the controller
+ * patch below.
  */
 
 import { installLlmTerminal, normalizeLlmEncoding } from './lib/llm-terminal.js'
+import { createPreloadManager, preloadMode, PRELOAD } from './lib/preload.js'
 
 /** Marker prefix of a synthetic shell path that names one configured profile. */
 const PROFILE_PREFIX = 'bt:'
@@ -107,14 +117,26 @@ const CONFIG_JSON = {
     11: { type: 'string', meta: {} },
     12: { type: 'dict', meta: { default: {} }, inner: 9, sKey: 11 },
     14: { type: 'boolean', meta: { default: true } },
-    15: { type: 'object', meta: { default: {} }, dict: { id: 1, name: 3, command: 5, args: 8, env: 12, enabled: 14 } },
+    15: { type: 'object', meta: { default: {} }, dict: { id: 1, name: 3, command: 5, args: 8, env: 12, enabled: 14, preload: 25 } },
     17: { type: 'array', meta: { default: [] }, inner: 15 },
     19: { type: 'string', meta: { default: '' } },
     21: { type: 'boolean', meta: { default: true } },
     24: { type: 'string', meta: { default: 'campbell' } },
+    25: { type: 'string', meta: { default: 'none' } },
     26: { type: 'string', meta: { default: '' } },
     28: { type: 'string', meta: { default: 'utf-8' } },
-    23: { type: 'object', meta: { default: {}, volatile: true }, dict: { profiles: 17, defaultProfileId: 19, includeDiscovered: 21, palette: 24, llmTerminalCommand: 26, llmTerminalEncoding: 28 } },
+    23: {
+      type: 'object',
+      meta: { default: {}, volatile: true },
+      dict: {
+        profiles: 17,
+        defaultProfileId: 19,
+        includeDiscovered: 21,
+        palette: 24,
+        llmTerminalCommand: 26,
+        llmTerminalEncoding: 28,
+      },
+    },
   },
 }
 
@@ -194,6 +216,9 @@ function parseProfiles(list) {
       args: Array.isArray(raw.args) ? raw.args.map(argument => String(argument)) : [],
       env: plainEnvironment(raw.env),
       enabled: raw.enabled !== false,
+      // Added after the first releases: an older configuration has no field
+      // and therefore keeps the shipped behaviour (no background terminal).
+      preload: preloadMode(raw.preload),
     })
   }
   return profiles
@@ -566,10 +591,66 @@ function install(ctx) {
     return () => {}
   }
   const originalTerminal = prototype.terminal
+  const originalCreate = prototype.create
+  const originalClose = prototype.close
+  const originalList = prototype.list
+  const originalRetain = prototype.retain
+  const originalAttach = prototype.attach
+  const originalWatch = prototype.watch
+  const originalOpenForAgent = prototype.openForAgent
 
-  // Parameter names stay `agent`/`signal`, because the Gateway derives the wire
-  // signature of a source-described method from the method's own source text.
+  // Preloading reaches into the controller's owner bookkeeping and needs every
+  // lifecycle method; when an incompatible (or minimal test) controller lacks
+  // them, profiles and palettes still install and preload simply stays off.
+  const preloadOriginals = {
+    create: originalCreate,
+    close: originalClose,
+    list: originalList,
+    retain: originalRetain,
+    attach: originalAttach,
+    watch: originalWatch,
+    openForAgent: originalOpenForAgent,
+  }
+  const preloadSupported = ['create', 'close', 'list', 'retain', 'attach', 'watch']
+    .every(name => typeof preloadOriginals[name] === 'function')
+    && controller.owners instanceof Map
+    && typeof controller.changed === 'function'
+  let preload
+  if (preloadSupported) {
+    try {
+      preload = createPreloadManager({
+        controller,
+        originals: preloadOriginals,
+        profiles: enabledProfiles,
+        findProfile: id => enabledProfiles().find(profile => profile.id === id),
+        profileForRequest,
+        // `watch` only receives a Session id; a live Agent is looked up from the
+        // Agent registry at reconcile time. `get` neither resolves nor resumes
+        // an inactive Session, so an offline watched Session is never preloaded.
+        agentService: () => {
+          try {
+            const agents = ctx.get('agents')
+            return typeof agents?.get === 'function' ? agents : undefined
+          } catch {
+            return undefined
+          }
+        },
+        warn: (message, error) => { live.warn(message, error) },
+      })
+    } catch (error) {
+      preload = undefined
+      live.warn('better-terminal: installing terminal preloading failed; profiles keep working', error)
+    }
+  }
+
+  // Parameter names stay those of the shipped methods, because the Gateway
+  // derives the wire signature of a source-described method from the method's
+  // own source text. For example `create(agent, request, signal)` keeps `agent`
+  // mapped to the wire field `agentId`.
   function shells(agent, signal) {
+    if (preload !== undefined) {
+      try { preload.activate(agent) } catch (error) { live.warn('better-terminal: activating a Session for preload failed', error) }
+    }
     return extendShells(this, originalShells, agent, signal)
   }
 
@@ -579,10 +660,16 @@ function install(ctx) {
 
   // The shipped lookups all pass through this helper before they touch a
   // terminal, so wrapping it reaches the implementation the palette patch needs
-  // without depending on a private field of the controller itself.
+  // without depending on a private field of the controller itself. It also
+  // translates a browser-requested identity to the hidden terminal an alias
+  // points at, which covers rename/readScreen/handBack/inspectActivity too.
   const terminal = typeof originalTerminal === 'function'
     ? function terminal(agent, id) {
-      const instance = originalTerminal.call(this, agent, id)
+      let target = id
+      if (preload !== undefined) {
+        try { target = preload.resolveTerminalId(agent, id) } catch (error) { live.warn('better-terminal: translating a terminal identity failed', error) }
+      }
+      const instance = originalTerminal.call(this, agent, target)
       try {
         prepareTerminal(instance)
       } catch (error) {
@@ -592,20 +679,61 @@ function install(ctx) {
     }
     : undefined
 
+  const wrapped = { shells, userLaunch }
+  if (terminal !== undefined) wrapped.terminal = terminal
+
+  if (preload !== undefined) {
+    wrapped.create = function create(agent, request, signal) {
+      return preload.create(this, agent, request, signal)
+    }
+    wrapped.close = function close(agent, id) {
+      return preload.close(this, agent, id)
+    }
+    wrapped.list = function list(sessionId) {
+      return preload.list(this, sessionId)
+    }
+    wrapped.retain = function retain(sessionId, id, signal) {
+      return preload.retain(this, sessionId, id, signal)
+    }
+    wrapped.attach = function attach(agent, id, signal) {
+      return preload.attach(this, agent, id, signal)
+    }
+    wrapped.watch = function watch(sessionId, signal) {
+      return preload.watch(this, sessionId, signal)
+    }
+    if (typeof originalOpenForAgent === 'function') {
+      wrapped.openForAgent = function openForAgent(agent, request, signal) {
+        return preload.openForAgent(this, agent, request, signal)
+      }
+    }
+  }
+
+  const allOriginals = {
+    shells: originalShells,
+    userLaunch: originalUserLaunch,
+    terminal: originalTerminal,
+    create: originalCreate,
+    close: originalClose,
+    list: originalList,
+    retain: originalRetain,
+    attach: originalAttach,
+    watch: originalWatch,
+    openForAgent: originalOpenForAgent,
+  }
   Object.defineProperty(prototype, PATCH, { value: true, configurable: true, writable: true })
-  Object.defineProperty(prototype, ORIGINAL, {
-    value: { shells: originalShells, userLaunch: originalUserLaunch, terminal: originalTerminal },
-    configurable: true,
-    writable: true,
-  })
-  Object.defineProperty(prototype, 'shells', { value: shells, configurable: true, writable: true })
-  Object.defineProperty(prototype, 'userLaunch', { value: userLaunch, configurable: true, writable: true })
-  if (terminal !== undefined) {
+  Object.defineProperty(prototype, ORIGINAL, { value: allOriginals, configurable: true, writable: true })
+  for (const [name, method] of Object.entries(wrapped)) {
     try {
-      Object.defineProperty(prototype, 'terminal', { value: terminal, configurable: true, writable: true })
+      Object.defineProperty(prototype, name, { value: method, configurable: true, writable: true })
     } catch (error) {
-      // Losing this wrap costs the palette, never the configured profiles.
-      live.warn('better-terminal: wrapping the terminal lookup failed; palettes stay disabled', error)
+      live.warn(`better-terminal: wrapping the terminal controller's ${name}() failed`, error)
+    }
+  }
+  if (preload !== undefined) {
+    try {
+      Object.defineProperty(prototype, PRELOAD, { value: preload, configurable: true, writable: true })
+    } catch {
+      // The wrappers keep working; only the test/diagnostic handle is missing.
     }
   }
 
@@ -626,26 +754,30 @@ function install(ctx) {
   }, 1000)
   if (typeof timer?.unref === 'function') timer.unref()
 
-  return () => {
+  return async () => {
     clearInterval(timer)
+    // Preload cleanup runs while the wrappers are still installed: aliases are
+    // migrated back to requested identities, hidden terminals are closed, and
+    // taken-over terminals keep working. Then every prototype method returns to
+    // its shipped implementation.
+    if (preload !== undefined) {
+      try { await preload.dispose() } catch (error) { live.warn('better-terminal: cleaning up terminal preloads failed', error) }
+    }
     restoreAttachPatch()
     if (prototype[PATCH] !== true) return
     const originals = prototype[ORIGINAL]
-    if (originals !== undefined && typeof originals.shells === 'function') {
-      Object.defineProperty(prototype, 'shells', { value: originals.shells, configurable: true, writable: true })
-    }
-    if (originals !== undefined && typeof originals.userLaunch === 'function') {
-      Object.defineProperty(prototype, 'userLaunch', { value: originals.userLaunch, configurable: true, writable: true })
-    }
-    if (originals !== undefined && typeof originals.terminal === 'function') {
+    for (const name of ['shells', 'userLaunch', 'terminal', 'create', 'close', 'list', 'retain', 'attach', 'watch', 'openForAgent']) {
+      const original = originals?.[name]
+      if (typeof original !== 'function') continue
       try {
-        Object.defineProperty(prototype, 'terminal', { value: originals.terminal, configurable: true, writable: true })
-      } catch {
-        // Close enough: the palette wrap is gone with the rest of the extension.
+        Object.defineProperty(prototype, name, { value: original, configurable: true, writable: true })
+      } catch (error) {
+        live.warn(`better-terminal: restoring the terminal controller's ${name}() failed`, error)
       }
     }
     Reflect.deleteProperty(prototype, PATCH)
     Reflect.deleteProperty(prototype, ORIGINAL)
+    Reflect.deleteProperty(prototype, PRELOAD)
   }
 }
 
@@ -682,6 +814,24 @@ async function extendShells(controller, originalShells, agent, signal) {
 }
 
 /**
+ * Resolve the configured profile one launch request names. Requests without a
+ * shell path use the configured default; a synthetic `bt:` path that no longer
+ * names a usable profile falls back to the default, exactly like the shipped
+ * `userLaunch()` would fall back to the discovered default. A request for a
+ * discovered shell (or no usable profile at all) resolves to undefined.
+ * @param shellPath - requested shell path, when one was supplied.
+ * @returns the matching eligible profile, or undefined to use the shipped launch.
+ */
+function profileForRequest(shellPath) {
+  const profiles = enabledProfiles()
+  if (profiles.length === 0) return undefined
+  const requested = typeof shellPath === 'string' ? shellPath : undefined
+  if (requested === undefined) return defaultProfile(profiles)
+  if (!requested.startsWith(PROFILE_PREFIX)) return undefined
+  return profiles.find(candidate => `${PROFILE_PREFIX}${candidate.id}` === requested) ?? defaultProfile(profiles)
+}
+
+/**
  * Launch a configured profile, or fall back to the shipped launch path.
  * @param controller - receiving controller instance.
  * @param originalUserLaunch - the shipped implementation.
@@ -691,16 +841,9 @@ async function extendShells(controller, originalShells, agent, signal) {
  * @returns the launch description consumed by the controller's spawn path.
  */
 async function launchProfile(controller, originalUserLaunch, agent, request, signal) {
-  const profiles = enabledProfiles()
-  if (profiles.length === 0) return originalUserLaunch.call(controller, agent, request, signal)
-  const requested = typeof request?.shellPath === 'string' ? request.shellPath : undefined
-  const profile = requested === undefined
-    ? defaultProfile(profiles)
-    : requested.startsWith(PROFILE_PREFIX)
-      // The profile list can change between discovery and launch; a stale
-      // identity falls back to the configured default instead of failing.
-      ? profiles.find(candidate => `${PROFILE_PREFIX}${candidate.id}` === requested) ?? defaultProfile(profiles)
-      : undefined
+  // The profile list can change between discovery and launch; a stale identity
+  // falls back to the configured default instead of failing.
+  const profile = profileForRequest(request?.shellPath)
   if (profile === undefined) return originalUserLaunch.call(controller, agent, request, signal)
   return profileLaunch(controller, agent, request, profile, signal)
 }
