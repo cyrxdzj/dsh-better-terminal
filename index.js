@@ -23,15 +23,21 @@
  * name on every call, so the browser half keeps working against the untouched
  * `terminal` Remote namespace.
  *
- * The package deliberately imports nothing: a plugin installed from a linked
- * checkout resolves modules from its own directory, where the harness's
- * packages are not reachable. `Config` therefore carries the same contract a
- * generated schemastery schema would: the Standard Schema `validate` Cordis
- * resolves config with, the metadata the settings projection reads, and the
- * serialized envelope the browser rehydrates. It is one live reference, so a
- * save in Settings updates this plugin's value in place instead of restarting
- * it, and the next terminal picks the new profile list up.
+ * The package deliberately imports no third-party module: a plugin installed
+ * from a linked checkout resolves modules from its own directory, where the
+ * harness's packages are not reachable. `Config` therefore carries the same
+ * contract a generated schemastery schema would: the Standard Schema
+ * `validate` Cordis resolves config with, the metadata the settings projection
+ * reads, and the serialized envelope the browser rehydrates. It is one live
+ * reference, so a save in Settings updates this plugin's value in place instead
+ * of restarting it, and the next terminal picks the new profile list up.
+ *
+ * The AI agent's own shell (`ctx.shell` over `ctx.subprocess`, used by the
+ * `pwsh` tool) is configured separately from the sidebar terminal; that half
+ * lives in `./lib/llm-terminal.js` and is installed from `apply`.
  */
+
+import { installLlmTerminal, normalizeLlmEncoding } from './lib/llm-terminal.js'
 
 /** Marker prefix of a synthetic shell path that names one configured profile. */
 const PROFILE_PREFIX = 'bt:'
@@ -106,7 +112,9 @@ const CONFIG_JSON = {
     19: { type: 'string', meta: { default: '' } },
     21: { type: 'boolean', meta: { default: true } },
     24: { type: 'string', meta: { default: 'campbell' } },
-    23: { type: 'object', meta: { default: {}, volatile: true }, dict: { profiles: 17, defaultProfileId: 19, includeDiscovered: 21, palette: 24 } },
+    26: { type: 'string', meta: { default: '' } },
+    28: { type: 'string', meta: { default: 'utf-8' } },
+    23: { type: 'object', meta: { default: {}, volatile: true }, dict: { profiles: 17, defaultProfileId: 19, includeDiscovered: 21, palette: 24, llmTerminalCommand: 26, llmTerminalEncoding: 28 } },
   },
 }
 
@@ -204,7 +212,8 @@ function paletteId(value) {
 /**
  * Normalize one configuration candidate, as the schema contract requires.
  * @param raw - raw configuration.
- * @returns profiles, default identity, the discovered-shell flag and the palette.
+ * @returns profiles, default identity, the discovered-shell flag, the palette
+ *   and the LLM terminal settings.
  */
 function normalizeConfig(raw) {
   const source = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
@@ -213,6 +222,8 @@ function normalizeConfig(raw) {
     defaultProfileId: text(source.defaultProfileId),
     includeDiscovered: source.includeDiscovered !== false,
     palette: paletteId(source.palette),
+    llmTerminalCommand: text(source.llmTerminalCommand).trim(),
+    llmTerminalEncoding: normalizeLlmEncoding(source.llmTerminalEncoding),
   }
 }
 
@@ -266,6 +277,8 @@ export const Config = {
     defaultProfileId: configField(19),
     includeDiscovered: configField(21),
     palette: configField(24),
+    llmTerminalCommand: configField(26),
+    llmTerminalEncoding: configField(28),
   },
   /**
    * Serialize this schema, as schemastery's own schemas do.
@@ -504,6 +517,18 @@ export function apply(ctx, config) {
   // the shells DSH discovered by itself.
   ctx.inject(['terminalController'], (terminals) => {
     terminals.effect(() => install(terminals), 'better-terminal: terminal controller extension')
+  })
+  // The AI agent's shell is the separate `ctx.shell`/`ctx.subprocess` seam;
+  // wait for both so a cold start or a late mount still receives the LLM
+  // terminal command and output encoding.
+  ctx.inject(['shell', 'subprocess'], (services) => {
+    services.effect(
+      () => installLlmTerminal(services, {
+        readConfig: () => currentConfig(),
+        warn: (message, error) => live.warn(message, error),
+      }),
+      'better-terminal: llm terminal extension',
+    )
   })
   // The section owns its own page, so the generated Plugins form would duplicate it.
   ctx.inject(['settings'], (settingsCtx) => {
