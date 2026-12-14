@@ -263,7 +263,9 @@ await settle()
 assert.equal(plain.length, 1, 'no palette frame may be sent when the palette is inherited')
 
 // 13. Unloading the plugin restores the original methods.
-for (const effect of effects) effect.dispose()
+//     The Host disposer is async (preload cleanup runs before the prototype is
+//     restored), and Cordis awaits effect disposers during unload.
+for (const effect of effects) await effect.dispose?.()
 const afterDispose = await controller.shells(agent, signal)
 assert.equal(afterDispose.length, 3)
 assert.equal(afterDispose[0].path, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
@@ -296,7 +298,7 @@ for (const entry of latePending.splice(0)) {
 const lateShells = await lateController.shells(agent, signal)
 assert.equal(lateShells[0].path, 'bt:late', 'the configured profile must appear once the controller mounts')
 assert.equal(lateShells[0].name, 'Late')
-for (const effect of lateEffects) effect.dispose()
+for (const effect of lateEffects) await effect.dispose?.()
 
 // 15. Duplicate and hostile identities stay distinct instead of colliding.
 save(config, {

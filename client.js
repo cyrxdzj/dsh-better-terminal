@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '终端',
       title: '终端',
-      intro: '自定义「新建终端」可以启动的终端：启动命令、启动参数与环境变量，指定默认终端，并调整终端的配色与字体。没有配置任何终端时，菜单保持 DSH 自动发现的 shell。',
+      intro: '自定义「新建终端」可以启动的终端：启动命令、启动参数与环境变量，指定默认终端，为每个终端设置后台预加载，并调整终端的配色与字体。没有配置任何终端时，菜单保持 DSH 自动发现的 shell。',
       loading: '正在读取终端配置…',
       unavailable: '终端配置暂时不可用。',
       unavailableHint: '通常是因为上层 patch 覆盖了插件配置，或该部署没有启用配置编辑。',
@@ -51,6 +51,12 @@ window.__ModuleLoader__.load({
       envLabel: '环境变量',
       envPlaceholder: '例如 COLORTERM=truecolor',
       enabledLabel: '在菜单中显示',
+      preloadLabel: '预加载',
+      preloadNone: '不预加载',
+      preloadOnDemand: '按需待命',
+      preloadAlways: '始终待命',
+      preloadIntro: '预加载让「新建终端」几乎瞬间出现：后台按这里的配置提前启动一个隐藏终端，点新建时直接接管同一个 PTY。预加载只在当前 Session 内生效，并占用该 Session 的终端名额。',
+      preloadHint: '「按需待命」只在没有该类型终端时后台备好一个；「始终待命」始终在后台留一个，新建时直接接管并立刻再补一个。隐藏终端不出现在标签里，但占用会话终端名额；达到上限时不会额外预加载。',
       makeDefault: '设为默认',
       isDefault: '默认',
       remove: '删除',
@@ -98,7 +104,7 @@ window.__ModuleLoader__.load({
     const en = {
       nav: 'Terminal',
       title: 'Terminal',
-      intro: 'Choose what "New terminal" can launch — command, arguments and environment — which terminal is the default, and how the terminal looks. With no profiles configured the menu keeps the shells DSH discovers.',
+      intro: 'Choose what "New terminal" can launch — command, arguments and environment — which terminal is the default, whether each terminal preloads in the background, and how the terminal looks. With no profiles configured the menu keeps the shells DSH discovers.',
       loading: 'Reading terminal configuration…',
       unavailable: 'Terminal configuration is unavailable.',
       unavailableHint: 'Usually a higher patch layer overrides the plugin configuration, or this deployment cannot edit configuration.',
@@ -122,6 +128,12 @@ window.__ModuleLoader__.load({
       envLabel: 'Environment',
       envPlaceholder: 'For example COLORTERM=truecolor',
       enabledLabel: 'Show in the menu',
+      preloadLabel: 'Preload',
+      preloadNone: 'No preload',
+      preloadOnDemand: 'On demand',
+      preloadAlways: 'Always ready',
+      preloadIntro: 'Preloading makes New terminal appear almost instantly: a hidden terminal is started ahead of time with the profile below and reused when you open one. Preloading is scoped to the Session that triggered it and counts against that Session’s terminal limit.',
+      preloadHint: '“On demand” prepares one in the background only while no terminal of this type is open; “Always ready” keeps one standing by and refills it immediately after you open one. Hidden terminals never appear as tabs, but they count toward the Session’s terminal limit; no extra preload is started once the limit is reached.',
       makeDefault: 'Make default',
       isDefault: 'Default',
       remove: 'Remove',
@@ -174,6 +186,13 @@ window.__ModuleLoader__.load({
       { key: 'wsl', label: 'presetWsl', name: 'WSL', command: 'wsl.exe', args: [] },
       { key: 'nushell', label: 'presetNushell', name: 'Nushell', command: 'nu.exe', args: ['-l'] },
       { key: 'custom', label: 'presetCustom', name: '', command: '', args: [] },
+    ]
+
+    /** Preload strategies offered for each profile. */
+    const PRELOAD_OPTIONS = [
+      { id: 'none', label: 'preloadNone' },
+      { id: 'on-demand', label: 'preloadOnDemand' },
+      { id: 'always', label: 'preloadAlways' },
     ]
 
     /** Settings namespace of the Host theme plugin, which owns the terminal font. */
@@ -332,6 +351,15 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Normalize one stored preload strategy.
+     * @param value - candidate value.
+     * @returns a supported strategy, or `none` for missing/unknown values.
+     */
+    function normalizePreload(value) {
+      return value === 'on-demand' || value === 'always' ? value : 'none'
+    }
+
+    /**
      * Read the stored form value into the persisted shape.
      * @param value - namespace snapshot value.
      * @returns profiles, default identity and the discovered-shell flag.
@@ -351,6 +379,7 @@ window.__ModuleLoader__.load({
               ? Object.fromEntries(Object.entries(profile.env).map(([key, entry]) => [key, String(entry)]))
               : {},
             enabled: profile.enabled !== false,
+            preload: normalizePreload(profile.preload),
           })),
         defaultProfileId: typeof source.defaultProfileId === 'string' ? source.defaultProfileId : '',
         includeDiscovered: source.includeDiscovered !== false,
@@ -395,6 +424,7 @@ window.__ModuleLoader__.load({
           args: parseArguments(profile.argsText),
           env: parseEnvironment(profile.envText),
           enabled: profile.enabled !== false,
+          preload: normalizePreload(profile.preload),
         })),
         defaultProfileId: draft.defaultProfileId,
         includeDiscovered: draft.includeDiscovered,
@@ -585,6 +615,7 @@ window.__ModuleLoader__.load({
             args: [...preset.args],
             env: {},
             enabled: true,
+            preload: 'none',
             argsText: formatArguments(preset.args),
             envText: '',
           }],
@@ -703,6 +734,16 @@ window.__ModuleLoader__.load({
           placeholder: t('envPlaceholder'),
           onChange: (event) => { patchProfile(index, { envText: event.currentTarget.value }) },
         })),
+      h('label', { className: 'bt-field' },
+        h('span', { className: 'bt-fieldLabel' }, t('preloadLabel')),
+        h('select', {
+          className: 'bt-select',
+          value: normalizePreload(profile.preload),
+          'aria-label': t('preloadLabel'),
+          onChange: (event) => { patchProfile(index, { preload: normalizePreload(event.currentTarget.value) }) },
+        },
+        PRELOAD_OPTIONS.map(option => h('option', { key: option.id, value: option.id }, t(option.label)))),
+        h('p', { className: 'bt-hint' }, t('preloadHint'))),
       h('label', { className: 'bt-check' },
         h('input', {
           type: 'checkbox',
@@ -759,6 +800,7 @@ window.__ModuleLoader__.load({
             h('option', { value: '' }, t('addPlaceholder')),
             PRESETS.map(preset => h('option', { key: preset.key, value: preset.key }, t(preset.label))))),
           h('p', { className: 'bt-hint' }, t('listHint')),
+          h('p', { className: 'bt-hint' }, t('preloadIntro')),
           draft.profiles.length === 0
             ? card([h('p', { className: 'bt-hint' }, t('empty'))])
             : h('div', { className: 'bt-body' }, ...draft.profiles.map(profileCard)),

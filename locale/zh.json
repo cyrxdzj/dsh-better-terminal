@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "终端配置",
-    "description": "在「设置 → 终端」里为「新建终端」配置多个终端：每个终端有自己的启动命令、启动参数与环境变量，并可指定默认终端；未配置时菜单保持 DSH 自动发现的 shell。启动参数原样传给可执行文件，所以 PowerShell、cmd、Git Bash、WSL、Nushell 都按各自的方式启动，新终端是真实 PTY，全屏 TUI 与 24 位色都可用。注意 git-bash.exe 会另开窗口，请改用 Git 安装目录下的 bin\\bash.exe。"
+    "description": "在「设置 → 终端」里为「新建终端」配置多个终端：每个终端有自己的启动命令、启动参数与环境变量，并可指定默认终端；还可以为每个终端设置后台预加载（按需待命或始终待命），让新建终端几乎瞬间出现。未配置时菜单保持 DSH 自动发现的 shell。启动参数原样传给可执行文件，所以 PowerShell、cmd、Git Bash、WSL、Nushell 都按各自的方式启动，新终端是真实 PTY，全屏 TUI 与 24 位色都可用。注意 git-bash.exe 会另开窗口，请改用 Git 安装目录下的 bin\\bash.exe。"
   }
 }

@@ -208,6 +208,7 @@ formState.value = { profiles: [], defaultProfileId: '', includeDiscovered: true 
 notify()
 let tree = render()
 assert.match(textOf(tree), /还没有配置终端/)
+assert.match(textOf(tree), /预加载让「新建终端」几乎瞬间出现/)
 const addSelect = find(tree, node => node.type === 'select' && node.props.className.includes('bt-add'))[0]
 assert.ok(addSelect !== undefined, 'the add menu must render')
 assert.equal(addSelect.props.value, '')
@@ -222,9 +223,16 @@ const argsInput = find(tree, node => node.type === 'input' && String(node.props.
 assert.equal(argsInput.props.value, '-l -i')
 const envInput = find(tree, node => node.type === 'textarea')[0]
 assert.equal(envInput.props.value, '')
+const preloadSelect = find(tree, node => node.type === 'select' && node.props['aria-label'] === '预加载')[0]
+assert.ok(preloadSelect !== undefined, 'the preload strategy selector must render')
+assert.equal(preloadSelect.props.value, 'none')
+assert.deepEqual(preloadSelect.props.children.map(option => textOf(option)), ['不预加载', '按需待命', '始终待命'])
+assert.match(textOf(tree), /按需待命.*始终待命/s)
 
 // 5. Editing the environment block persists as KEY=VALUE pairs on save.
 envInput.props.onChange({ currentTarget: { value: 'COLORTERM=truecolor\nLANG=zh_CN.UTF-8\n# comment\nbroken line' } })
+find(render(), node => node.type === 'select' && node.props['aria-label'] === '预加载')[0]
+  .props.onChange({ currentTarget: { value: 'always' } })
 const saveButton = find(render(), node => node.type === 'button' && textOf(node) === '保存')[0]
 assert.ok(saveButton !== undefined)
 assert.equal(saveButton.props.disabled, false)
@@ -234,6 +242,7 @@ assert.equal(saved.profiles.length, 1)
 assert.deepEqual(saved.profiles[0].args, ['-l', '-i'])
 assert.deepEqual(saved.profiles[0].env, { COLORTERM: 'truecolor', LANG: 'zh_CN.UTF-8' })
 assert.equal(saved.profiles[0].command, 'C:\\Program Files\\Git\\bin\\bash.exe')
+assert.equal(saved.profiles[0].preload, 'always')
 assert.equal(saved.includeDiscovered, true)
 
 // 6. The saved page reports success, and a later remount keeps the value.
@@ -261,11 +270,15 @@ assert.equal(formState.value.defaultProfileId, formState.value.profiles[0].id)
 const before = JSON.stringify(formState.value)
 commandInput = find(render(), node => node.type === 'input' && String(node.props.placeholder ?? '').includes('可执行文件'))[0]
 commandInput.props.onChange({ currentTarget: { value: 'changed-again' } })
+find(render(), node => node.type === 'select' && node.props['aria-label'] === '预加载')[0]
+  .props.onChange({ currentTarget: { value: 'on-demand' } })
 const discard = find(render(), node => node.type === 'button' && textOf(node) === '放弃更改')[0]
 assert.equal(discard.props.disabled, false)
 discard.props.onClick()
 const reverted = find(render(), node => node.type === 'input' && String(node.props.placeholder ?? '').includes('可执行文件'))[0]
 assert.equal(reverted.props.value, 'bash.exe', 'discard must restore the saved command')
+assert.equal(find(render(), node => node.type === 'select' && node.props['aria-label'] === '预加载')[0].props.value, 'always',
+  'discard must restore the saved preload strategy')
 assert.equal(JSON.stringify(formState.value), before)
 
 // 10. Removing the last profile returns to the empty state.
@@ -290,6 +303,17 @@ formState.value = {
 notify()
 assert.match(textOf(render()), /WSL/)
 assert.match(textOf(render()), /默认/)
+assert.equal(find(render(), node => node.type === 'select' && node.props['aria-label'] === '预加载')[0].props.value, 'none',
+  'an old stored profile without preload normalizes to none')
+
+// 12b. A preload strategy from another window is shown and survives a save.
+formState.value = {
+  profiles: [{ id: 'wsl', name: 'WSL', command: 'wsl.exe', args: [], env: {}, enabled: true, preload: 'on-demand' }],
+  defaultProfileId: 'wsl',
+  includeDiscovered: false,
+}
+notify()
+assert.equal(find(render(), node => node.type === 'select' && node.props['aria-label'] === '预加载')[0].props.value, 'on-demand')
 
 // 13. The appearance card previews the palette and edits the terminal font.
 tree = render()
@@ -306,6 +330,7 @@ paletteSelect.props.onChange({ currentTarget: { value: 'dracula' } })
 assert.match(textOf(render()), /有未保存的更改/)
 await face.save()
 assert.equal(formState.value.palette, 'dracula')
+assert.equal(formState.value.profiles[0].preload, 'on-demand')
 
 // 15. The terminal font is written to the application theme, which owns it.
 find(render(), node => node.type === 'input' && node.props.id === 'bt-font')[0]
@@ -315,6 +340,22 @@ await face.save()
 assert.equal(themeState.value.terminalFontFamily, 'JetBrains Mono')
 assert.equal(formState.value.palette, 'dracula')
 assert.match(textOf(render()), /已保存/)
+
+// 15b. Changing only the preload strategy is dirty and saves.
+find(render(), node => node.type === 'select' && node.props['aria-label'] === '预加载')[0]
+  .props.onChange({ currentTarget: { value: 'always' } })
+assert.match(textOf(render()), /有未保存的更改/)
+await face.save()
+assert.equal(formState.value.profiles[0].preload, 'always')
+
+// 15c. An unknown preload value degrades to none instead of leaking through.
+formState.value = {
+  profiles: [{ id: 'wsl', name: 'WSL', command: 'wsl.exe', args: [], env: {}, enabled: true, preload: 'sometimes' }],
+  defaultProfileId: 'wsl',
+  includeDiscovered: false,
+}
+notify()
+assert.equal(find(render(), node => node.type === 'select' && node.props['aria-label'] === '预加载')[0].props.value, 'none')
 
 // 16. Every emitted element carries a tag or component plus an options object.
 for (const element of elements) {

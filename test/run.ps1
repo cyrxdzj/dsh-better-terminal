@@ -18,7 +18,7 @@ $env:ELECTRON_RUN_AS_NODE = '1'
 $root = Split-Path -Parent $PSScriptRoot
 $failures = 0
 
-foreach ($suite in @('host-patch', 'config-contract', 'client-page')) {
+foreach ($suite in @('host-patch', 'config-contract', 'client-page', 'preload')) {
   $file = Join-Path $PSScriptRoot "$suite.test.mjs"
   Write-Host "=== $suite ==="
   $psi = New-Object System.Diagnostics.ProcessStartInfo
