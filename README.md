@@ -103,7 +103,7 @@ DSH 里有两个终端环境：右侧栏终端走终端控制器的 PTY，由上
 
 **终端位置。** 填写的可执行文件会替换 `ctx.shell.program.executable`（保留 `pwsh` 方言）；DSH 仍按 `-NoLogo -NoProfile -NonInteractive -Command` 启动它。sandbox 的 confine 路径通过 `this.argv()` 取 argv，所以同样生效。留空时完全沿用 DSH 的自动选择（当前环境通常是 Windows PowerShell 5.1）。
 
-**输出编码。** 默认的 UTF-8 保留 DSH 原生 UTF-8 解码路径，并只给未显式设置的环境补上 `PYTHONIOENCODING=utf-8` 与 `PYTHONUTF8=1` —— 这修掉了 `python` 等原生程序按系统代码页（中文 Windows 是 GBK）输出、被 DSH 当成 UTF-8 解码而乱码的问题。选 GBK（936）或 GB18030（54936）时，PowerShell 的 `[Console]::OutputEncoding` / `$OutputEncoding` 前导语句（preamble）会换成对应代码页，Python 的 `PYTHONIOENCODING` 也随之对齐；同时插件包装 `ctx.subprocess.spawn`，按 `handle.collected` 里 `reader.snapshot()` 的原始字节用 `TextDecoder` 真实解码 stdout/stderr。增量读取时，末尾不完整的多字节序列会留到下一次读取（不会返回替换字符或丢字），`handle.done` 结束后再完整解码。
+**输出编码。** 默认的 UTF-8 保留 DSH 原生 UTF-8 解码路径，并只给未显式设置的环境补上 `PYTHONIOENCODING=utf-8` 与 `PYTHONUTF8=1` —— 这修掉了 `python` 等原生程序按系统代码页（中文 Windows 是 GBK）输出、被 DSH 当成 UTF-8 解码而乱码的问题。选 GBK（936）或 GB18030（54936）时，PowerShell 的 `[Console]::OutputEncoding` / `$OutputEncoding` 前导语句（preamble）会换成对应代码页，Python 的 `PYTHONIOENCODING` 也随之对齐（`PYTHONUTF8=0`，避免全局 UTF-8 模式把输出顶成 UTF-8）；同时插件包装 `ctx.subprocess.spawn`，按 `handle.collected` 里 `reader.snapshot()` 的原始字节用 `TextDecoder` 真实解码 stdout/stderr。增量读取时，末尾不完整的多字节序列会留到下一次读取（不会返回替换字符或丢字），`handle.done` 结束后再完整解码。
 
 内部通过 `shell.resolve()` 往 spec 环境注入一个编码标记；`subprocess.spawn` 包装读到后，会在真正 spawn 之前把它从 env 里移除，子进程看不到它。配置在每条命令上重新读取，保存后下一条命令生效；插件卸载或 shell / subprocess 服务释放时会还原所有覆盖（`program`、`argv`、`resolve`、`spawn`）。shell / subprocess 晚挂载也能工作。
 
